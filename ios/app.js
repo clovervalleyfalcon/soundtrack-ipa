@@ -29,8 +29,15 @@ window.__bridgeReply = function (payload) {
   else p.resolve(payload.data);
 };
 
-const state = { mode: 'chart', keyword: '', id: null, name: '', page: 0, total: 0, hasMore: false, loading: false, loaded: 0 };
+const state = { mode: 'chart', keyword: '', id: null, name: '', page: 0, total: 0, hasMore: false, loading: false, loaded: 0, source: 'kugou' };
+const SRC_NAME = { kugou: '酷狗', kuwo: '酷我', netease: '网易云', migu: '咪咕', qq: 'QQ' };
 let currentRow = null;
+
+function setSource(id) {
+  state.source = id || 'kugou';
+  const b = $('#srcBtn');
+  if (b) b.innerHTML = (SRC_NAME[state.source] || '酷狗') + '<i></i>';
+}
 
 function setStatus(t) { const el = $('#statusText'); if (el) el.textContent = t || ''; }
 function toast(msg) {
@@ -68,6 +75,7 @@ async function openChart(c, btn) {
   $('#placeholder').hidden = true;
   state.id = c.id; state.name = c.name || '';
   state.mode = 'chart'; state.keyword = '';
+  if (state.source !== 'kugou') setSource('kugou');
   state.page = 0; state.total = 0; state.hasMore = false; state.loading = false; state.loaded = 0;
   document.querySelector('.results-wrap').scrollTop = 0;
   setStatus('加载榜单…');
@@ -93,7 +101,7 @@ async function loadPage(page, replace) {
   if (page > 1) setStatus(state.mode === 'search' ? '正在加载更多搜索结果…' : '正在加载下面 30 首…');
   try {
     const d = state.mode === 'search'
-      ? await bridge('search', { keyword: state.keyword, page: page })
+      ? await bridge('search', { keyword: state.keyword, page: page, source: state.source })
       : await bridge('chart', { id: state.id, page: page });
     if (replace) { $('#results').innerHTML = ''; state.loaded = 0; }
     (d.songs || []).forEach((s) => { addRow(s); state.loaded += 1; });
@@ -107,11 +115,12 @@ async function loadPage(page, replace) {
   }
 }
 
-async function doSearch() {
+async function doSearch(force) {
   const el = $('#searchInput');
-  const kw = (el.value || '').trim();
+  let kw = (el.value || '').trim();
+  if (!kw && force) kw = state.keyword || '';
   if (!kw) { el.focus(); return; }
-  if (state.mode === 'search' && state.keyword === kw && state.loaded > 0) { el.blur(); return; }
+  if (!force && state.mode === 'search' && state.keyword === kw && state.loaded > 0) { el.blur(); return; }
   document.querySelectorAll('.chart-chip').forEach((x) => x.classList.remove('on'));
   $('#results').innerHTML = '';
   const ph = $('#placeholder');
@@ -139,6 +148,21 @@ async function doSearch() {
   }
 }
 
+$('#srcBtn').onclick = async () => {
+  try {
+    const r = await bridge('pickSource', { current: state.source });
+    if (!r || !r.source || r.cancel || r.source === state.source) return;
+    setSource(r.source);
+    if (state.mode === 'search' && state.keyword) {
+      doSearch(true);
+    } else {
+      toast('音源切换到 ' + (SRC_NAME[r.source] || r.source));
+    }
+  } catch (e) {
+    toast('切换音源失败：' + e.message);
+  }
+};
+
 $('#searchBtn').onclick = doSearch;
 $('#searchInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.keyCode === 13) {
@@ -154,12 +178,14 @@ function addRow(s) {
   li.dataset.artist = s.artist || '';
   li.dataset.hash = s.hash || '';
   li.dataset.albumId = s.albumId || '';
+  li.dataset.source = s.source || 'kugou';
+  li.dataset.srcId = s.srcId || s.hash || '';
   li.innerHTML =
     '<div class="r-cover"><span class="ph idx">' + esc(s.index) + '</span><span class="eq"><i></i><i></i><i></i></span></div>' +
     '<div class="r-title"><div class="name">' + esc(s.title) + '</div><div class="artist">' + (esc(s.artist) || '—') + '</div></div>' +
     '<div class="r-album">—</div>' +
     '<div class="r-dur">' + (esc(s.duration) || '—') + '</div>' +
-    '<div class="r-source"></div>' +
+    '<div class="r-source"><span class="tag">' + (SRC_NAME[s.source] || '在线') + '</span></div>' +
     '<div class="r-act"><button class="a-play" title="播放">' + ICON_PLAY + '</button></div>';
   li.querySelector('.a-play').onclick = (e) => { e.stopPropagation(); playRow(li); };
   li.onclick = () => playRow(li);
@@ -185,7 +211,7 @@ async function playRow(li) {
   li.classList.add('resolving');
   setStatus('解析播放地址…');
   try {
-    const r = await bridge('resolve', { title: li.dataset.title, artist: li.dataset.artist, hash: li.dataset.hash, albumId: li.dataset.albumId });
+    const r = await bridge('resolve', { source: li.dataset.source, srcId: li.dataset.srcId, title: li.dataset.title, artist: li.dataset.artist, hash: li.dataset.hash, albumId: li.dataset.albumId });
     li.dataset.playUrl = r.playUrl;
     const srcEl = li.querySelector('.r-source');
     if (srcEl) srcEl.innerHTML = '<span class="tag">' + esc(r.source || '在线') + '</span>';
@@ -220,10 +246,10 @@ async function preloadNext() {
   if (!n || n.dataset.playUrl || n.dataset.busy === '1') return;
   n.dataset.busy = '1';
   try {
-    const r = await bridge('resolve', { title: n.dataset.title, artist: n.dataset.artist, hash: n.dataset.hash, albumId: n.dataset.albumId });
+    const r = await bridge('resolve', { source: n.dataset.source, srcId: n.dataset.srcId, title: n.dataset.title, artist: n.dataset.artist, hash: n.dataset.hash, albumId: n.dataset.albumId });
     n.dataset.playUrl = r.playUrl;
     const s = n.querySelector('.r-source');
-    if (s) s.innerHTML = '<span class="tag">酷狗</span>';
+    if (s) s.innerHTML = '<span class="tag">' + esc(r.source || '在线') + '</span>';
   } catch (e) {
   } finally {
     n.dataset.busy = '0';

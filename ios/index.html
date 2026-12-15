@@ -27,6 +27,14 @@
   .search-box button{flex:0 0 auto;height:28px;padding:0 13px;border-radius:8px;background:var(--grad);
     color:#1a1020;font-size:12.5px;font-weight:700;border:none}
   .search-box button:active{transform:scale(.96)}
+  .search-box button.src-btn{background:var(--ink-2);color:var(--text);font-weight:600;font-size:12px;
+    height:26px;padding:0 8px 0 9px;border:1px solid var(--line);display:flex;align-items:center;gap:4px;
+    max-width:76px;overflow:hidden;white-space:nowrap}
+  .search-box button.src-btn i{width:0;height:0;border-left:3.5px solid transparent;border-right:3.5px solid transparent;
+    border-top:4px solid var(--muted);flex:0 0 auto}
+  @media (max-width:560px){
+    .search-box button.src-btn{font-size:11.5px;padding:0 7px 0 8px;height:26px;max-width:70px}
+  }
 
   @media (max-width:560px){
     .topbar{padding:14px 16px 8px;gap:0;flex-wrap:wrap;row-gap:8px}
@@ -118,6 +126,7 @@
     </div>
   </div>
   <div class="search-box">
+    <button id="srcBtn" class="src-btn" type="button" aria-label="切换音源">酷狗<i></i></button>
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M10 4a6 6 0 014.47 10.03l4.25 4.25-1.41 1.41-4.25-4.25A6 6 0 0110 4zm0 2a4 4 0 100 8 4 4 0 000-8z" fill="currentColor"/></svg>
     <input id="searchInput" type="search" placeholder="搜索歌名或歌手" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
     <button id="searchBtn" type="button">搜索</button>

@@ -28,6 +28,17 @@ static NSString *MD5Hex(NSString *s) {
     return out;
 }
 
+static NSString *UrlEnc(NSString *s) {
+    if (![s isKindOfClass:[NSString class]]) return @"";
+    NSMutableCharacterSet *cs = [[NSCharacterSet URLQueryAllowedCharacterSet] mutableCopy];
+    [cs removeCharactersInString:@"&+=?#%"];
+    return [s stringByAddingPercentEncodingWithAllowedCharacters:cs] ?: @"";
+}
+
+static NSString *Clamp(NSString *s) {
+    return [s isKindOfClass:[NSString class]] ? s : @"";
+}
+
 @interface Bridge : NSObject <WKScriptMessageHandler>
 @property (nonatomic, weak) WKWebView *web;
 @end
@@ -51,9 +62,11 @@ static NSString *MD5Hex(NSString *s) {
     } else if ([action isEqualToString:@"chart"]) {
         [self fetchChart:args[@"id"] page:[args[@"page"] integerValue] mid:mid retry:1];
     } else if ([action isEqualToString:@"resolve"]) {
-        [self resolveTitle:args[@"title"] artist:args[@"artist"] hash:args[@"hash"] mid:mid];
+        [self resolveSong:args mid:mid];
     } else if ([action isEqualToString:@"search"]) {
-        [self searchKeyword:args[@"keyword"] page:[args[@"page"] integerValue] mid:mid retry:1];
+        [self searchBySource:args[@"source"] keyword:args[@"keyword"] page:[args[@"page"] integerValue] mid:mid retry:1];
+    } else if ([action isEqualToString:@"pickSource"]) {
+        [self pickSource:args[@"current"] mid:mid];
     } else if ([action isEqualToString:@"diag"]) {
         [self runDiag:mid];
     }
@@ -162,13 +175,16 @@ static NSString *MD5Hex(NSString *s) {
             NSInteger duration = [it[@"duration"] integerValue];
             if (duration <= 0 && it[@"timelength"]) duration = [it[@"timelength"] integerValue] / 1000;
             NSString *durText = duration > 0 ? [NSString stringWithFormat:@"%ld:%02ld", (long)(duration / 60), (long)(duration % 60)] : @"--:--";
+            NSString *h = [it[@"hash"] isKindOfClass:[NSString class]] ? it[@"hash"] : @"";
             [songs addObject:@{
                 @"index": @(base + idx + 1),
                 @"title": title ?: @"",
                 @"artist": artist ?: @"",
                 @"duration": durText,
-                @"hash": [it[@"hash"] isKindOfClass:[NSString class]] ? it[@"hash"] : @"",
-                @"albumId": it[@"album_id"] ? [it[@"album_id"] description] : @""
+                @"hash": h,
+                @"albumId": it[@"album_id"] ? [it[@"album_id"] description] : @"",
+                @"srcId": h,
+                @"source": @"kugou"
             }];
             idx++;
         }
@@ -178,7 +194,7 @@ static NSString *MD5Hex(NSString *s) {
     }];
 }
 
-- (NSArray *)parseSongs:(NSArray *)info base:(NSInteger)base {
+- (NSArray *)parseSongs:(NSArray *)info base:(NSInteger)base source:(NSString *)source {
     NSMutableArray *songs = [NSMutableArray array];
     NSInteger idx = 0;
     for (NSDictionary *it in info) {
@@ -204,7 +220,9 @@ static NSString *MD5Hex(NSString *s) {
             @"artist": artist ?: @"",
             @"duration": durText,
             @"hash": h,
-            @"albumId": it[@"album_id"] ? [it[@"album_id"] description] : @""
+            @"albumId": it[@"album_id"] ? [it[@"album_id"] description] : @"",
+            @"srcId": h,
+            @"source": source ?: @"kugou"
         }];
         idx++;
     }
@@ -236,7 +254,7 @@ static NSString *MD5Hex(NSString *s) {
         NSArray *info = ([d isKindOfClass:[NSDictionary class]] && [d[@"info"] isKindOfClass:[NSArray class]]) ? d[@"info"] : @[];
         NSInteger total = [d isKindOfClass:[NSDictionary class]] ? [d[@"total"] integerValue] : 0;
         NSInteger base = (page - 1) * 30;
-        NSArray *songs = [weakSelf parseSongs:info base:base];
+        NSArray *songs = [weakSelf parseSongs:info base:base source:@"kugou"];
         if (!songs) songs = @[];
         NSInteger loaded = base + (NSInteger)songs.count;
         BOOL hasMore = total > 0 ? (loaded < total) : (info.count >= 30);
@@ -345,6 +363,431 @@ static NSString *MD5Hex(NSString *s) {
             }
         }] resume];
     }
+}
+
+#pragma mark - 多音源
+
+// 纯文本请求（可带 header），多线路回退
+- (void)getTextAny:(NSArray<NSString *> *)urls at:(NSInteger)idx headers:(NSDictionary *)hdrs completion:(void (^)(NSString *text, NSString *errMsg))completion {
+    if (idx >= (NSInteger)urls.count) { completion(nil, @"所有线路均失败"); return; }
+    NSURL *url = [NSURL URLWithString:urls[idx]];
+    if (!url) { [self getTextAny:urls at:idx + 1 headers:hdrs completion:completion]; return; }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.timeoutInterval = 15;
+    [req setValue:kUA forHTTPHeaderField:@"User-Agent"];
+    for (NSString *k in hdrs) [req setValue:hdrs[k] forHTTPHeaderField:k];
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+        if (err || !data.length || code >= 400) {
+            [weakSelf getTextAny:urls at:idx + 1 headers:hdrs completion:completion];
+            return;
+        }
+        NSString *txt = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (!txt.length) txt = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+        if (!txt.length) { [weakSelf getTextAny:urls at:idx + 1 headers:hdrs completion:completion]; return; }
+        completion(txt, nil);
+    }] resume];
+}
+
+// HEAD 探测是不是真的音频（网易云版权受限会返回 HTML）
+- (void)probeAudio:(NSString *)urlString headers:(NSDictionary *)hdrs completion:(void (^)(BOOL ok, NSString *finalUrl))completion {
+    NSURL *u = [NSURL URLWithString:urlString];
+    if (!u) { completion(NO, nil); return; }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
+    req.HTTPMethod = @"HEAD";
+    req.timeoutInterval = 12;
+    [req setValue:kUA forHTTPHeaderField:@"User-Agent"];
+    for (NSString *k in hdrs) [req setValue:hdrs[k] forHTTPHeaderField:k];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        if (err) { completion(NO, nil); return; }
+        NSString *mime = Clamp(resp.MIMEType);
+        NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+        BOOL ok = (code > 0 && code < 400) && ([mime containsString:@"audio"] || [mime containsString:@"mpeg"] || [mime containsString:@"octet"]);
+        completion(ok, ok ? Clamp(resp.URL.absoluteString) : nil);
+    }] resume];
+}
+
+- (void)pickSource:(NSString *)current mid:(NSNumber *)mid {
+    NSString *cur = Clamp(current);
+    NSArray *list = @[
+        @{@"id": @"kugou", @"name": @"酷狗音乐"},
+        @{@"id": @"kuwo", @"name": @"酷我音乐"},
+        @{@"id": @"netease", @"name": @"网易云音乐"},
+        @{@"id": @"migu", @"name": @"咪咕音乐"},
+        @{@"id": @"qq", @"name": @"QQ音乐"}
+    ];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *root = weakSelf.web.window.rootViewController;
+        if (!root) { [weakSelf reply:mid payload:@{@"source": @"kugou"}]; return; }
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择音源"
+                                                                       message:@"咪咕、QQ 在未登录时只提供曲库，播放会自动换源"
+                                                                preferredStyle:UIAlertControllerStyleActionSheet];
+        for (NSDictionary *it in list) {
+            NSString *sid = it[@"id"];
+            BOOL on = [sid isEqualToString:cur];
+            NSString *label = on ? [NSString stringWithFormat:@"✓ %@", it[@"name"]] : it[@"name"];
+            [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                [weakSelf reply:mid payload:@{@"source": sid}];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+            [weakSelf reply:mid payload:@{@"source": cur.length ? cur : @"kugou", @"cancel": @YES}];
+        }]];
+        id pop = [sheet popoverPresentationController];
+        if (pop) {
+            [pop setSourceView:weakSelf.web];
+            [pop setSourceRect:CGRectMake(weakSelf.web.bounds.size.width / 2.0, 70, 1, 1)];
+            [pop setPermittedArrowDirections:0];
+        }
+        [root presentViewController:sheet animated:YES completion:nil];
+    });
+}
+
+- (void)searchBySource:(NSString *)source keyword:(NSString *)kw page:(NSInteger)page mid:(NSNumber *)mid retry:(NSInteger)retry {
+    NSString *s = Clamp(source);
+    if ([s isEqualToString:@"kuwo"]) { [self searchKuwo:kw page:page mid:mid]; return; }
+    if ([s isEqualToString:@"netease"]) { [self searchNetease:kw page:page mid:mid]; return; }
+    if ([s isEqualToString:@"migu"]) { [self searchMigu:kw page:page mid:mid]; return; }
+    if ([s isEqualToString:@"qq"]) { [self searchQQ:kw page:page mid:mid]; return; }
+    [self searchKeyword:kw page:page mid:mid retry:retry];
+}
+
+- (NSString *)cleanOddText:(NSString *)s {
+    NSString *r = Clamp(s);
+    r = [r stringByReplacingOccurrencesOfString:@"\\u0026" withString:@"&"];
+    r = [r stringByReplacingOccurrencesOfString:@"&nbsp;" withString:@" "];
+    r = [r stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"];
+    return [r stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+// ===== 酷我 =====
+- (void)searchKuwo:(NSString *)kw page:(NSInteger)page mid:(NSNumber *)mid {
+    NSString *k = [Clamp(kw) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!k.length) { [self replyError:mid message:@"请输入歌名或歌手"]; return; }
+    if (page < 1) page = 1;
+    NSString *u = [NSString stringWithFormat:@"http://search.kuwo.cn/r.s?all=%@&ft=music&itemset=web_2013&client=kt&pn=%ld&rn=30&rformat=json&encoding=utf8", UrlEnc(k), (long)(page - 1)];
+    __weak typeof(self) weakSelf = self;
+    [self getTextAny:@[u] at:0 headers:@{@"Referer": @"http://www.kuwo.cn/"} completion:^(NSString *txt, NSString *errMsg) {
+        if (!txt.length) { [weakSelf replyError:mid message:[NSString stringWithFormat:@"酷我搜索失败(%@)", errMsg ?: @"空响应"]]; return; }
+        NSString *json = [txt stringByReplacingOccurrencesOfString:@"'" withString:@"\""];
+        NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+        id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        if (![obj isKindOfClass:[NSDictionary class]]) { [weakSelf replyError:mid message:@"酷我返回格式异常"]; return; }
+        NSArray *list = [obj[@"abslist"] isKindOfClass:[NSArray class]] ? obj[@"abslist"] : @[];
+        NSInteger total = [obj[@"TOTAL"] integerValue];
+        NSInteger base = (page - 1) * 30;
+        NSMutableArray *songs = [NSMutableArray array];
+        NSInteger idx = 0;
+        for (NSDictionary *it in list) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *name = [weakSelf cleanOddText:it[@"SONGNAME"]];
+            NSString *artist = [weakSelf cleanOddText:it[@"ARTIST"]];
+            NSString *rid = [it[@"MUSICRID"] isKindOfClass:[NSString class]] ? it[@"MUSICRID"] : @"";
+            if (!name.length || !rid.length) continue;
+            NSInteger dur = [it[@"DURATION"] integerValue];
+            NSString *durText = dur > 0 ? [NSString stringWithFormat:@"%ld:%02ld", (long)(dur / 60), (long)(dur % 60)] : @"--:--";
+            [songs addObject:@{@"index": @(base + idx + 1), @"title": name, @"artist": artist,
+                               @"duration": durText, @"hash": @"", @"albumId": @"",
+                               @"srcId": rid, @"source": @"kuwo"}];
+            idx++;
+        }
+        NSInteger loaded = base + (NSInteger)songs.count;
+        BOOL hasMore = total > 0 ? (loaded < total) : (list.count >= 30);
+        [weakSelf reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded),
+                                     @"hasMore": @(hasMore), @"page": @(page), @"keyword": k}];
+    }];
+}
+
+// ===== 网易云 =====
+- (void)searchNetease:(NSString *)kw page:(NSInteger)page mid:(NSNumber *)mid {
+    NSString *k = [Clamp(kw) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!k.length) { [self replyError:mid message:@"请输入歌名或歌手"]; return; }
+    if (page < 1) page = 1;
+    NSString *u = [NSString stringWithFormat:@"https://music.163.com/api/search/get/web?s=%@&type=1&limit=30&offset=%ld", UrlEnc(k), (long)((page - 1) * 30)];
+    __weak typeof(self) weakSelf = self;
+    [self getTextAny:@[u] at:0 headers:@{@"Referer": @"https://music.163.com/", @"Cookie": @"appver=2.0.2"} completion:^(NSString *txt, NSString *errMsg) {
+        if (!txt.length) { [weakSelf replyError:mid message:[NSString stringWithFormat:@"网易云搜索失败(%@)", errMsg ?: @"空响应"]]; return; }
+        NSData *d = [txt dataUsingEncoding:NSUTF8StringEncoding];
+        id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        if (![obj isKindOfClass:[NSDictionary class]]) { [weakSelf replyError:mid message:@"网易云返回格式异常"]; return; }
+        NSDictionary *res = [obj[@"result"] isKindOfClass:[NSDictionary class]] ? obj[@"result"] : @{};
+        NSArray *list = [res[@"songs"] isKindOfClass:[NSArray class]] ? res[@"songs"] : @[];
+        NSInteger total = [res[@"songCount"] integerValue];
+        NSInteger base = (page - 1) * 30;
+        NSMutableArray *songs = [NSMutableArray array];
+        NSInteger idx = 0;
+        for (NSDictionary *it in list) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *name = Clamp(it[@"name"]);
+            if (!name.length) continue;
+            NSMutableArray *names = [NSMutableArray array];
+            if ([it[@"artists"] isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *a in it[@"artists"]) {
+                    if ([a isKindOfClass:[NSDictionary class]] && Clamp(a[@"name"]).length) [names addObject:Clamp(a[@"name"])];
+                }
+            }
+            NSString *artist = [names componentsJoinedByString:@"/"];
+            id sidv = it[@"id"];
+            NSString *sid = sidv ? [sidv description] : @"";
+            if (!sid.length) continue;
+            NSInteger ms = [it[@"duration"] integerValue];
+            NSInteger dur = ms / 1000;
+            NSString *durText = dur > 0 ? [NSString stringWithFormat:@"%ld:%02ld", (long)(dur / 60), (long)(dur % 60)] : @"--:--";
+            [songs addObject:@{@"index": @(base + idx + 1), @"title": name, @"artist": artist,
+                               @"duration": durText, @"hash": @"", @"albumId": @"",
+                               @"srcId": sid, @"source": @"netease"}];
+            idx++;
+        }
+        NSInteger loaded = base + (NSInteger)songs.count;
+        BOOL hasMore = total > 0 ? (loaded < total) : (list.count >= 30);
+        [weakSelf reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded),
+                                     @"hasMore": @(hasMore), @"page": @(page), @"keyword": k}];
+    }];
+}
+
+// ===== 咪咕（能搜，播放需换源） =====
+- (void)searchMigu:(NSString *)kw page:(NSInteger)page mid:(NSNumber *)mid {
+    NSString *k = [Clamp(kw) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!k.length) { [self replyError:mid message:@"请输入歌名或歌手"]; return; }
+    if (page < 1) page = 1;
+    NSString *u = [NSString stringWithFormat:@"https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do?text=%@&pageNo=%ld&pageSize=30&isCopyright=1&sort=1&searchSwitch=%%7B%%22song%%22%%3A1%%7D", UrlEnc(k), (long)page];
+    __weak typeof(self) weakSelf = self;
+    [self getTextAny:@[u] at:0 headers:@{@"channel": @"014000D", @"Referer": @"https://music.migu.cn/"} completion:^(NSString *txt, NSString *errMsg) {
+        if (!txt.length) { [weakSelf replyError:mid message:[NSString stringWithFormat:@"咪咕搜索失败(%@)", errMsg ?: @"空响应"]]; return; }
+        NSData *d = [txt dataUsingEncoding:NSUTF8StringEncoding];
+        id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        if (![obj isKindOfClass:[NSDictionary class]]) { [weakSelf replyError:mid message:@"咪咕返回格式异常"]; return; }
+        NSDictionary *sr = [obj[@"songResultData"] isKindOfClass:[NSDictionary class]] ? obj[@"songResultData"] : @{};
+        NSArray *list = [sr[@"result"] isKindOfClass:[NSArray class]] ? sr[@"result"] : @[];
+        NSInteger total = [sr[@"totalCount"] integerValue];
+        NSInteger base = (page - 1) * 30;
+        NSMutableArray *songs = [NSMutableArray array];
+        NSInteger idx = 0;
+        for (NSDictionary *it in list) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *name = Clamp(it[@"name"]);
+            if (!name.length) continue;
+            NSMutableArray *names = [NSMutableArray array];
+            if ([it[@"singerList"] isKindOfClass:[NSArray class]]) {
+                for (NSDictionary *a in it[@"singerList"]) {
+                    if ([a isKindOfClass:[NSDictionary class]] && Clamp(a[@"name"]).length) [names addObject:Clamp(a[@"name"])];
+                }
+            }
+            NSString *artist = [names componentsJoinedByString:@"/"];
+            NSString *cid = Clamp(it[@"contentId"]);
+            NSString *crid = Clamp(it[@"copyrightId"]);
+            if (!cid.length && !crid.length) continue;
+            [songs addObject:@{@"index": @(base + idx + 1), @"title": name, @"artist": artist,
+                               @"duration": @"--:--", @"hash": @"", @"albumId": @"",
+                               @"srcId": cid.length ? cid : crid, @"source": @"migu"}];
+            idx++;
+        }
+        NSInteger loaded = base + (NSInteger)songs.count;
+        BOOL hasMore = total > 0 ? (loaded < total) : (list.count >= 30);
+        [weakSelf reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded),
+                                     @"hasMore": @(hasMore), @"page": @(page), @"keyword": k}];
+    }];
+}
+
+// ===== QQ（联想搜索，播放需换源） =====
+- (void)searchQQ:(NSString *)kw page:(NSInteger)page mid:(NSNumber *)mid {
+    NSString *k = [Clamp(kw) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!k.length) { [self replyError:mid message:@"请输入歌名或歌手"]; return; }
+    NSString *u = [NSString stringWithFormat:@"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=%@&format=json&g_tk=5381&loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0", UrlEnc(k)];
+    __weak typeof(self) weakSelf = self;
+    [self getTextAny:@[u] at:0 headers:@{@"Referer": @"https://y.qq.com/"} completion:^(NSString *txt, NSString *errMsg) {
+        if (!txt.length) { [weakSelf replyError:mid message:[NSString stringWithFormat:@"QQ音乐搜索失败(%@)", errMsg ?: @"空响应"]]; return; }
+        NSData *d = [txt dataUsingEncoding:NSUTF8StringEncoding];
+        id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        if (![obj isKindOfClass:[NSDictionary class]]) { [weakSelf replyError:mid message:@"QQ音乐返回格式异常"]; return; }
+        NSDictionary *root = obj[@"data"];
+        NSDictionary *sg = (root && [root[@"song"] isKindOfClass:[NSDictionary class]]) ? root[@"song"] : @{};
+        NSArray *list = [sg[@"itemlist"] isKindOfClass:[NSArray class]] ? sg[@"itemlist"] : @[];
+        NSMutableArray *songs = [NSMutableArray array];
+        NSInteger idx = 0;
+        for (NSDictionary *it in list) {
+            if (![it isKindOfClass:[NSDictionary class]]) continue;
+            NSString *name = Clamp(it[@"name"]);
+            NSString *artist = Clamp(it[@"singer"]);
+            NSString *smid = Clamp(it[@"mid"]);
+            if (!name.length || !smid.length) continue;
+            [songs addObject:@{@"index": @(idx + 1), @"title": name, @"artist": artist,
+                               @"duration": @"--:--", @"hash": @"", @"albumId": @"",
+                               @"srcId": smid, @"source": @"qq"}];
+            idx++;
+        }
+        [weakSelf reply:mid payload:@{@"songs": songs, @"total": @((NSInteger)songs.count),
+                                     @"hasMore": @NO, @"page": @1, @"keyword": k}];
+    }];
+}
+
+// ===== 播放解析：按队列逐个源尝试 =====
+- (void)resolveSong:(NSDictionary *)song mid:(NSNumber *)mid {
+    NSString *source = Clamp(song[@"source"]);
+    if (!source.length) source = @"kugou";
+    NSString *srcId = Clamp(song[@"srcId"]);
+    if (!srcId.length) srcId = Clamp(song[@"hash"]);
+    NSString *title = Clamp(song[@"title"]);
+    NSString *artist = Clamp(song[@"artist"]);
+
+    NSMutableArray *plan = [NSMutableArray array];
+    BOOL directable = ([source isEqualToString:@"kugou"] || [source isEqualToString:@"kuwo"] || [source isEqualToString:@"netease"]);
+    if (directable && srcId.length) {
+        [plan addObject:@{@"src": source, @"id": srcId, @"direct": @YES}];
+    }
+    for (NSString *s in @[@"kugou", @"kuwo", @"netease"]) {
+        BOOL dup = NO;
+        for (NSDictionary *p in plan) {
+            if ([p[@"src"] isEqualToString:s] && [p[@"direct"] boolValue]) dup = YES;
+        }
+        if (!dup) [plan addObject:@{@"src": s, @"id": @"", @"direct": @NO}];
+    }
+    [self runPlan:plan index:0 title:title artist:artist mid:mid];
+}
+
+- (void)runPlan:(NSArray *)plan index:(NSInteger)i title:(NSString *)title artist:(NSString *)artist mid:(NSNumber *)mid {
+    if (i >= (NSInteger)plan.count) {
+        [self replyError:mid message:@"各家都没找到可播版本"];
+        return;
+    }
+    NSDictionary *step = plan[i];
+    NSString *src = step[@"src"];
+    NSString *sid = Clamp(step[@"id"]);
+    BOOL direct = [step[@"direct"] boolValue];
+    __weak typeof(self) weakSelf = self;
+
+    void (^next)(void) = ^{
+        [weakSelf runPlan:plan index:i + 1 title:title artist:artist mid:mid];
+    };
+
+    void (^playWith)(NSString *ident) = ^(NSString *ident) {
+        if (!ident.length) { next(); return; }
+        if ([src isEqualToString:@"kugou"]) {
+            [weakSelf kugouPlayByHash:ident mid:mid done:^(BOOL ok) { if (!ok) next(); }];
+        } else if ([src isEqualToString:@"kuwo"]) {
+            [weakSelf kuwoPlayByRid:ident mid:mid done:^(BOOL ok) { if (!ok) next(); }];
+        } else {
+            [weakSelf neteasePlayById:ident mid:mid done:^(BOOL ok) { if (!ok) next(); }];
+        }
+    };
+
+    if (direct) { playWith(sid); return; }
+    [self searchFirstIdIn:src title:title artist:artist completion:^(NSString *foundId) {
+        playWith(foundId);
+    }];
+}
+
+- (void)searchFirstIdIn:(NSString *)src title:(NSString *)title artist:(NSString *)artist completion:(void (^)(NSString *foundId))completion {
+    NSString *kw = [NSString stringWithFormat:@"%@ %@", Clamp(title), Clamp(artist)];
+    kw = [kw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!kw.length) { completion(nil); return; }
+    NSString *enc = UrlEnc(kw);
+    __weak typeof(self) weakSelf = self;
+
+    if ([src isEqualToString:@"kugou"]) {
+        NSString *path = [NSString stringWithFormat:@"/api/v3/search/song?keyword=%@&page=1&pagesize=5&format=json&showtype=1", enc];
+        NSArray *bases = @[@"https://mobileservice.kugou.com", @"https://mobiles.kugou.com", @"http://mobilecdn.kugou.com"];
+        NSMutableArray *urls = [NSMutableArray array];
+        for (NSString *b in bases) [urls addObject:[b stringByAppendingString:path]];
+        [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
+            NSString *h = nil;
+            if ([obj isKindOfClass:[NSDictionary class]]) {
+                NSDictionary *d = obj[@"data"];
+                if ([d isKindOfClass:[NSDictionary class]] && [d[@"info"] isKindOfClass:[NSArray class]]) {
+                    NSArray *arr = d[@"info"];
+                    if (arr.count && [arr[0] isKindOfClass:[NSDictionary class]]) h = Clamp(arr[0][@"hash"]);
+                }
+            }
+            completion(h.length ? h : nil);
+        }];
+        return;
+    }
+
+    if ([src isEqualToString:@"kuwo"]) {
+        NSString *u = [NSString stringWithFormat:@"http://search.kuwo.cn/r.s?all=%@&ft=music&itemset=web_2013&client=kt&pn=0&rn=5&rformat=json&encoding=utf8", enc];
+        [self getTextAny:@[u] at:0 headers:@{@"Referer": @"http://www.kuwo.cn/"} completion:^(NSString *txt, NSString *errMsg) {
+            NSString *json = txt.length ? [txt stringByReplacingOccurrencesOfString:@"'" withString:@"\""] : @"";
+            NSData *d = json.length ? [json dataUsingEncoding:NSUTF8StringEncoding] : nil;
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            NSString *rid = nil;
+            if ([obj isKindOfClass:[NSDictionary class]]) {
+                NSArray *list = [obj[@"abslist"] isKindOfClass:[NSArray class]] ? obj[@"abslist"] : nil;
+                if (list.count && [list[0] isKindOfClass:[NSDictionary class]]) rid = Clamp(list[0][@"MUSICRID"]);
+            }
+            completion(rid.length ? rid : nil);
+        }];
+        return;
+    }
+
+    NSString *u = [NSString stringWithFormat:@"https://music.163.com/api/search/get/web?s=%@&type=1&limit=5&offset=0", enc];
+    [self getTextAny:@[u] at:0 headers:@{@"Referer": @"https://music.163.com/", @"Cookie": @"appver=2.0.2"} completion:^(NSString *txt, NSString *errMsg) {
+        NSData *d = txt.length ? [txt dataUsingEncoding:NSUTF8StringEncoding] : nil;
+        id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        NSString *sid = nil;
+        if ([obj isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *res = [obj[@"result"] isKindOfClass:[NSDictionary class]] ? obj[@"result"] : nil;
+            NSArray *songs = (res && [res[@"songs"] isKindOfClass:[NSArray class]]) ? res[@"songs"] : nil;
+            if (songs.count && [songs[0] isKindOfClass:[NSDictionary class]]) {
+                id v = songs[0][@"id"];
+                if (v) sid = [v description];
+            }
+        }
+        completion(sid.length ? sid : nil);
+    }];
+}
+
+- (void)kugouPlayByHash:(NSString *)hash mid:(NSNumber *)mid done:(void (^)(BOOL ok))done {
+    if (!hash.length) { done(NO); return; }
+    NSString *key = MD5Hex([hash stringByAppendingString:@"kgcloudv2"]);
+    NSString *path = [NSString stringWithFormat:@"/i/v2/?key=%@&hash=%@&br=hq&appid=1005&pid=2&cmd=25&behavior=play", key, hash];
+    NSArray *urls = @[[@"https://trackercdn.kugou.com" stringByAppendingString:path],
+                      [@"http://trackercdn.kugou.com" stringByAppendingString:path]];
+    __weak typeof(self) weakSelf = self;
+    [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
+        NSString *play = nil;
+        if ([obj isKindOfClass:[NSDictionary class]]) {
+            id u = obj[@"url"];
+            if ([u isKindOfClass:[NSArray class]] && [u count] > 0) play = u[0];
+            else if ([u isKindOfClass:[NSString class]]) play = u;
+        }
+        if (play.length > 0) {
+            [weakSelf reply:mid payload:@{@"playUrl": HTTPSify(play), @"source": @"酷狗"}];
+            done(YES);
+            return;
+        }
+        done(NO);
+    }];
+}
+
+- (void)kuwoPlayByRid:(NSString *)rid mid:(NSNumber *)mid done:(void (^)(BOOL ok))done {
+    if (!rid.length) { done(NO); return; }
+    NSString *u = [NSString stringWithFormat:@"http://antiserver.kuwo.cn/anti.s?type=convert_url&format=mp3&response=url&rid=%@", UrlEnc(rid)];
+    __weak typeof(self) weakSelf = self;
+    [self getTextAny:@[u] at:0 headers:@{@"Referer": @"http://www.kuwo.cn/"} completion:^(NSString *txt, NSString *errMsg) {
+        NSString *t = [Clamp(txt) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (t.length > 10 && [t.lowercaseString hasPrefix:@"http"] && ([t containsString:@".mp3"] || [t containsString:@".m4a"])) {
+            [weakSelf reply:mid payload:@{@"playUrl": HTTPSify(t), @"source": @"酷我"}];
+            done(YES);
+            return;
+        }
+        done(NO);
+    }];
+}
+
+- (void)neteasePlayById:(NSString *)sid mid:(NSNumber *)mid done:(void (^)(BOOL ok))done {
+    if (!sid.length) { done(NO); return; }
+    NSString *u = [NSString stringWithFormat:@"https://music.163.com/song/media/outer/url?id=%@.mp3", sid];
+    __weak typeof(self) weakSelf = self;
+    [self probeAudio:u headers:@{@"Referer": @"https://music.163.com/"} completion:^(BOOL ok, NSString *finalUrl) {
+        if (ok && finalUrl.length) {
+            [weakSelf reply:mid payload:@{@"playUrl": HTTPSify(finalUrl), @"source": @"网易云"}];
+            done(YES);
+            return;
+        }
+        done(NO);
+    }];
 }
 
 @end
