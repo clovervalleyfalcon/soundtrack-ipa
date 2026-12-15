@@ -10,6 +10,15 @@ static NSString *HTTPSify(NSString *u) {
     return u;
 }
 
+static NSString *StripTags(NSString *s) {
+    if (s.length == 0 || [s rangeOfString:@"<"].location == NSNotFound) return s ?: @"";
+    NSString *r = s;
+    for (NSString *t in @[@"<em>", @"</em>", @"<b>", @"</b>", @"<span>", @"</span>", @"<i>", @"</i>", @"<strong>", @"</strong>"]) {
+        r = [r stringByReplacingOccurrencesOfString:t withString:@""];
+    }
+    return r;
+}
+
 static NSString *MD5Hex(NSString *s) {
     const char *c = [s UTF8String];
     unsigned char d[CC_MD5_DIGEST_LENGTH];
@@ -43,6 +52,8 @@ static NSString *MD5Hex(NSString *s) {
         [self fetchChart:args[@"id"] page:[args[@"page"] integerValue] mid:mid retry:1];
     } else if ([action isEqualToString:@"resolve"]) {
         [self resolveTitle:args[@"title"] artist:args[@"artist"] hash:args[@"hash"] mid:mid];
+    } else if ([action isEqualToString:@"search"]) {
+        [self searchKeyword:args[@"keyword"] page:[args[@"page"] integerValue] mid:mid retry:1];
     } else if ([action isEqualToString:@"diag"]) {
         [self runDiag:mid];
     }
@@ -164,6 +175,72 @@ static NSString *MD5Hex(NSString *s) {
         NSInteger loaded = base + (NSInteger)songs.count;
         BOOL hasMore = total > 0 ? (loaded < total) : (songs.count >= 30);
         [weakSelf reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded), @"hasMore": @(hasMore), @"page": @(page)}];
+    }];
+}
+
+- (NSArray *)parseSongs:(NSArray *)info base:(NSInteger)base {
+    NSMutableArray *songs = [NSMutableArray array];
+    NSInteger idx = 0;
+    for (NSDictionary *it in info) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        NSString *filename = StripTags([it[@"filename"] isKindOfClass:[NSString class]] ? it[@"filename"] : @"");
+        NSString *title = filename;
+        NSString *artist = @"";
+        NSRange r = [filename rangeOfString:@" - "];
+        if (r.location != NSNotFound) {
+            artist = StripTags([filename substringToIndex:r.location]);
+            title = StripTags([filename substringFromIndex:NSMaxRange(r)]);
+        }
+        if (title.length == 0 && [it[@"songname"] isKindOfClass:[NSString class]]) title = StripTags(it[@"songname"]);
+        if (artist.length == 0 && [it[@"singername"] isKindOfClass:[NSString class]]) artist = StripTags(it[@"singername"]);
+        NSInteger duration = [it[@"duration"] integerValue];
+        if (duration <= 0 && it[@"timelength"]) duration = [it[@"timelength"] integerValue] / 1000;
+        NSString *durText = duration > 0 ? [NSString stringWithFormat:@"%ld:%02ld", (long)(duration / 60), (long)(duration % 60)] : @"--:--";
+        NSString *h = [it[@"hash"] isKindOfClass:[NSString class]] ? it[@"hash"] : @"";
+        if (h.length == 0) continue;
+        [songs addObject:@{
+            @"index": @(base + idx + 1),
+            @"title": title ?: @"",
+            @"artist": artist ?: @"",
+            @"duration": durText,
+            @"hash": h,
+            @"albumId": it[@"album_id"] ? [it[@"album_id"] description] : @""
+        }];
+        idx++;
+    }
+    return songs;
+}
+
+- (void)searchKeyword:(NSString *)kw page:(NSInteger)page mid:(NSNumber *)mid retry:(NSInteger)retry {
+    NSString *k = [kw isKindOfClass:[NSString class]] ? [kw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+    if (k.length == 0) { [self replyError:mid message:@"请输入歌名或歌手"]; return; }
+    if (page < 1) page = 1;
+    NSString *enc = [k stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
+    NSString *path = [NSString stringWithFormat:@"/api/v3/search/song?keyword=%@&page=%ld&pagesize=30&format=json&showtype=1", enc, (long)page];
+    NSArray *bases = @[@"https://mobileservice.kugou.com", @"https://mobiles.kugou.com", @"http://mobilecdn.kugou.com"];
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSString *b in bases) [urls addObject:[b stringByAppendingString:path]];
+    __weak typeof(self) weakSelf = self;
+    [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
+        if (errMsg || ![obj isKindOfClass:[NSDictionary class]]) {
+            if (retry > 0) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [weakSelf searchKeyword:k page:page mid:mid retry:retry - 1];
+                });
+                return;
+            }
+            [weakSelf replyError:mid message:[NSString stringWithFormat:@"搜索失败(%@)", errMsg ?: @"格式异常"]];
+            return;
+        }
+        NSDictionary *d = obj[@"data"];
+        NSArray *info = ([d isKindOfClass:[NSDictionary class]] && [d[@"info"] isKindOfClass:[NSArray class]]) ? d[@"info"] : @[];
+        NSInteger total = [d isKindOfClass:[NSDictionary class]] ? [d[@"total"] integerValue] : 0;
+        NSInteger base = (page - 1) * 30;
+        NSArray *songs = [weakSelf parseSongs:info base:base];
+        if (!songs) songs = @[];
+        NSInteger loaded = base + (NSInteger)songs.count;
+        BOOL hasMore = total > 0 ? (loaded < total) : (info.count >= 30);
+        [weakSelf reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded), @"hasMore": @(hasMore), @"page": @(page), @"keyword": k}];
     }];
 }
 

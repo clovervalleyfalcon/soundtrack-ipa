@@ -29,7 +29,7 @@ window.__bridgeReply = function (payload) {
   else p.resolve(payload.data);
 };
 
-const state = { id: null, name: '', page: 0, total: 0, hasMore: false, loading: false, loaded: 0 };
+const state = { mode: 'chart', keyword: '', id: null, name: '', page: 0, total: 0, hasMore: false, loading: false, loaded: 0 };
 let currentRow = null;
 
 function setStatus(t) { const el = $('#statusText'); if (el) el.textContent = t || ''; }
@@ -67,6 +67,7 @@ async function openChart(c, btn) {
   $('#results').innerHTML = '';
   $('#placeholder').hidden = true;
   state.id = c.id; state.name = c.name || '';
+  state.mode = 'chart'; state.keyword = '';
   state.page = 0; state.total = 0; state.hasMore = false; state.loading = false; state.loaded = 0;
   document.querySelector('.results-wrap').scrollTop = 0;
   setStatus('加载榜单…');
@@ -89,19 +90,62 @@ async function loadPage(page, replace) {
   if (state.loading) return;
   if (!replace && !state.hasMore) return;
   state.loading = true;
-  if (page > 1) setStatus('正在加载下面 30 首…');
+  if (page > 1) setStatus(state.mode === 'search' ? '正在加载更多搜索结果…' : '正在加载下面 30 首…');
   try {
-    const d = await bridge('chart', { id: state.id, page: page });
+    const d = state.mode === 'search'
+      ? await bridge('search', { keyword: state.keyword, page: page })
+      : await bridge('chart', { id: state.id, page: page });
     if (replace) { $('#results').innerHTML = ''; state.loaded = 0; }
     (d.songs || []).forEach((s) => { addRow(s); state.loaded += 1; });
     state.page = d.page || page;
     state.total = d.total || state.loaded;
     state.hasMore = !!d.hasMore;
-    setStatus((state.name || '榜单') + ' · 已加载 ' + state.loaded + '/' + state.total + ' 首');
+    const label = state.mode === 'search' ? ('搜索「' + state.keyword + '」') : (state.name || '榜单');
+    setStatus(label + ' · 已加载 ' + state.loaded + '/' + state.total + ' 首');
   } finally {
     state.loading = false;
   }
 }
+
+async function doSearch() {
+  const el = $('#searchInput');
+  const kw = (el.value || '').trim();
+  if (!kw) { el.focus(); return; }
+  if (state.mode === 'search' && state.keyword === kw && state.loaded > 0) { el.blur(); return; }
+  document.querySelectorAll('.chart-chip').forEach((x) => x.classList.remove('on'));
+  $('#results').innerHTML = '';
+  const ph = $('#placeholder');
+  ph.hidden = true;
+  state.mode = 'search';
+  state.keyword = kw;
+  state.id = null;
+  state.name = '';
+  state.page = 0; state.total = 0; state.hasMore = false; state.loading = false; state.loaded = 0;
+  document.querySelector('.results-wrap').scrollTop = 0;
+  setStatus('搜索中…');
+  el.blur();
+  try {
+    await loadPage(1, true);
+    if (state.loaded === 0) {
+      ph.hidden = false;
+      const h = ph.querySelector('h2'), p = ph.querySelector('p');
+      if (h) h.textContent = '没有找到相关歌曲';
+      if (p) p.textContent = '换个歌名或歌手再试';
+      setStatus('搜索「' + kw + '」 · 0 结果');
+    }
+  } catch (e) {
+    setStatus('搜索失败');
+    toast('搜索失败：' + e.message);
+  }
+}
+
+$('#searchBtn').onclick = doSearch;
+$('#searchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.keyCode === 13) {
+    e.preventDefault();
+    doSearch();
+  }
+});
 
 function addRow(s) {
   const li = document.createElement('li');

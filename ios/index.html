@@ -16,8 +16,21 @@
   .chips{overflow-x:auto;-webkit-overflow-scrolling:touch;flex-wrap:nowrap;scrollbar-width:none;min-width:0}
   .chips::-webkit-scrollbar{display:none}
 
+  /* 顶部搜索框 */
+  .search-box{flex:1 1 auto;display:flex;align-items:center;gap:8px;min-width:0;max-width:520px;margin-left:auto;
+    height:38px;padding:0 5px 0 12px;border-radius:11px;background:var(--ink-3);border:1px solid var(--line)}
+  .search-box svg{flex:0 0 auto;color:var(--muted)}
+  .search-box input{flex:1 1 auto;min-width:0;height:36px;border:none;background:none;outline:none;
+    color:var(--text);font-size:13.5px;font-family:inherit}
+  .search-box input::placeholder{color:var(--muted-2)}
+  .search-box input::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+  .search-box button{flex:0 0 auto;height:28px;padding:0 13px;border-radius:8px;background:var(--grad);
+    color:#1a1020;font-size:12.5px;font-weight:700;border:none}
+  .search-box button:active{transform:scale(.96)}
+
   @media (max-width:560px){
-    .topbar{padding:16px 16px 8px;gap:0}
+    .topbar{padding:14px 16px 8px;gap:0;flex-wrap:wrap;row-gap:8px}
+    .search-box{flex:1 1 100%;max-width:none;margin-left:0;height:40px}
     .brand-mark{height:26px;width:28px}
     .brand-text h1{font-size:20px}
     .brand-text p{font-size:10px}
@@ -54,6 +67,7 @@
     body{display:flex!important;flex-direction:column;height:100vh}
     .sourcebar{display:none!important}
     .topbar{flex:0 0 auto;padding:10px 22px 6px;gap:0}
+    .search-box{max-width:400px;height:34px;margin-left:18px}
     .brand-mark{height:24px;width:26px}
     .brand-text h1{font-size:19px}
     .brand-text p{font-size:10px}
@@ -75,6 +89,7 @@
   @media (orientation:landscape) and (max-height:600px){
     :root{--player-h:74px}
     .topbar{padding:8px 18px 2px}
+    .search-box{max-width:340px;height:30px;margin-left:14px}
     .brand-text p{display:none}
     .brand-mark{height:20px;width:22px}
     .brand-text h1{font-size:17px}
@@ -101,6 +116,11 @@
       <h1>声轨</h1>
       <p>Soundtrack · 独立版</p>
     </div>
+  </div>
+  <div class="search-box">
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M10 4a6 6 0 014.47 10.03l4.25 4.25-1.41 1.41-4.25-4.25A6 6 0 0110 4zm0 2a4 4 0 100 8 4 4 0 000-8z" fill="currentColor"/></svg>
+    <input id="searchInput" type="search" placeholder="搜索歌名或歌手" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    <button id="searchBtn" type="button">搜索</button>
   </div>
 </header>
 
