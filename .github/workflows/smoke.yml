@@ -2,11 +2,15 @@ name: Runner smoke test
 on:
   workflow_dispatch:
 jobs:
-  linux:
-    runs-on: ubuntu-latest
+  mac13:
+    runs-on: macos-13
     steps:
-      - run: echo linux-ok && uname -a
-  mac:
-    runs-on: macos-14
+      - run: echo mac13-ok && sw_vers
+  mac15:
+    runs-on: macos-15
     steps:
-      - run: echo mac-ok && sw_vers && xcodebuild -version
+      - run: echo mac15-ok && sw_vers
+  win:
+    runs-on: windows-latest
+    steps:
+      - run: echo win-ok
