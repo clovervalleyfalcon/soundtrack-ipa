@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>声轨</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="grain"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark"><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="brand-text">
+      <h1>声轨</h1>
+      <p>Soundtrack · 独立版</p>
+    </div>
+  </div>
+</header>
+
+<div class="sourcebar">
+  <span class="sourcebar-label">状态</span>
+  <span class="sourcebar-hint" id="statusText">就绪</span>
+</div>
+
+<div class="chartbar">
+  <span class="sourcebar-label">榜单</span>
+  <div class="chips" id="chartChips"></div>
+</div>
+
+<main class="results-wrap">
+  <ul class="results" id="results"></ul>
+  <div class="placeholder" id="placeholder">
+    <div class="placeholder-viz"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <h2>选一个榜单开始</h2>
+    <p>抖音热歌 / 华语热歌 / DJ热歌 / 酷狗TOP500</p>
+  </div>
+</main>
+
+<footer class="player" id="player" data-empty="true">
+  <div class="np-meta">
+    <div class="np-cover" id="npCover"><div class="np-cover-fallback">♪</div></div>
+    <div class="np-text">
+      <div class="np-title" id="npTitle">未在播放</div>
+      <div class="np-artist" id="npArtist">选择一首歌开始</div>
+    </div>
+  </div>
+  <div class="np-center">
+    <div class="transport">
+      <button id="prevBtn" class="t-btn" aria-label="上一首"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M7 5v14M19 5L9 12l10 7z" fill="currentColor"/></svg></button>
+      <button id="playBtn" class="t-btn play" aria-label="播放/暂停">
+        <svg class="ic-play" viewBox="0 0 24 24" width="22" height="22"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <svg class="ic-pause" viewBox="0 0 24 24" width="22" height="22" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+      </button>
+      <button id="nextBtn" class="t-btn" aria-label="下一首"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M17 5v14M5 5l10 7L5 19z" fill="currentColor"/></svg></button>
+    </div>
+    <div class="seek">
+      <span class="time" id="curTime">0:00</span>
+      <div class="seek-track" id="seekTrack"><div class="seek-fill" id="seekFill"></div><div class="seek-knob" id="seekKnob"></div></div>
+      <span class="time" id="durTime">0:00</span>
+    </div>
+  </div>
+  <div class="np-right"></div>
+</footer>
+
+<audio id="audio" preload="none"></audio>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
