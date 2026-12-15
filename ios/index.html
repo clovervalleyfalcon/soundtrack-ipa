@@ -48,6 +48,47 @@
     .placeholder p{font-size:12px}
     .toast{bottom:calc(var(--player-h) + 14px);font-size:12.5px}
   }
+
+  /* ===== 车机横屏 / 宽扁屏 ===== */
+  @media (orientation:landscape){
+    body{display:flex!important;flex-direction:column;height:100vh}
+    .sourcebar{display:none!important}
+    .topbar{flex:0 0 auto;padding:10px 22px 6px;gap:0}
+    .brand-mark{height:24px;width:26px}
+    .brand-text h1{font-size:19px}
+    .brand-text p{font-size:10px}
+    .chartbar{flex:0 0 auto;padding:0 22px 8px;overflow:hidden}
+    .chart-chip{font-size:12px;padding:6px 12px}
+    .results-wrap{flex:1 1 auto;min-height:0;padding:0 12px 8px}
+    .results .row{grid-template-columns:44px minmax(0,1.6fr) minmax(0,1fr) 58px 62px 54px!important;
+      height:52px;gap:12px}
+    .r-cover{width:40px;height:40px}
+    .r-title .name{font-size:14px}
+    .r-title .artist{font-size:11.5px}
+    .r-act{opacity:1}
+    .player{flex:0 0 auto;height:var(--player-h);padding:0 22px;
+      grid-template-columns:minmax(180px,1fr) minmax(300px,1.5fr) minmax(0,0.5fr)!important;gap:18px}
+    .np-right{display:block!important}
+    .seek{display:flex!important}
+    .toast{bottom:calc(var(--player-h) + 12px)}
+  }
+  @media (orientation:landscape) and (max-height:600px){
+    :root{--player-h:74px}
+    .topbar{padding:8px 18px 2px}
+    .brand-text p{display:none}
+    .brand-mark{height:20px;width:22px}
+    .brand-text h1{font-size:17px}
+    .chartbar{padding:0 18px 6px}
+    .chart-chip{font-size:11.5px;padding:5px 10px}
+    .results .row{height:46px;grid-template-columns:38px minmax(0,1.6fr) minmax(0,1fr) 52px 56px 46px!important}
+    .r-cover{width:34px;height:34px}
+    .r-title .name{font-size:13px}
+    .np-cover{width:40px;height:40px}
+    .np-title{font-size:13px}
+    .placeholder-viz{display:none}
+    .placeholder h2{font-size:15px}
+    .placeholder p{font-size:11.5px}
+  }
 </style>
 </head>
 <body>
