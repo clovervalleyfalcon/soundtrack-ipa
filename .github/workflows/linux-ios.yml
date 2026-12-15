@@ -1,0 +1,48 @@
+name: Build IPA on Linux toolchain
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'objc/**'
+      - 'linux-build.sh'
+      - '.github/workflows/linux-ios.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout app repo
+        uses: actions/checkout@v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld make zip file
+          ls -la /usr/bin/ld64.lld* /usr/lib/llvm-*/bin/ld64.lld* 2>/dev/null || true
+
+      - name: Checkout iPhoneOS SDK
+        uses: actions/checkout@v4
+        with:
+          repository: theos/sdks
+          sparse-checkout: |
+            iPhoneOS16.5.sdk
+          path: sdks
+
+      - name: Inspect SDK
+        run: |
+          ls -la sdks | head -20
+          du -sh sdks/* 2>/dev/null || true
+
+      - name: Build and package
+        run: bash linux-build.sh
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundTrack-unsigned-ipa
+          path: SoundTrack-unsigned.ipa
+          retention-days: 30
