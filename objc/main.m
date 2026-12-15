@@ -39,6 +39,26 @@ static NSString *Clamp(NSString *s) {
     return [s isKindOfClass:[NSString class]] ? s : @"";
 }
 
+// 去掉歌名里的 (Live)（DJ版）[片段] 这类备注，提高跨源命中率
+static NSString *StripBrackets(NSString *s) {
+    NSString *r = Clamp(s);
+    NSArray *pairs = @[@[@"(", @")"], @[@"（", @"）"], @[@"[", @"]"], @[@"【", @"】"]];
+    for (NSArray *p in pairs) {
+        NSInteger guard = 0;
+        while (guard++ < 8) {
+            NSRange a = [r rangeOfString:p[0]];
+            if (a.location == NSNotFound) break;
+            NSRange tail = NSMakeRange(a.location, r.length - a.location);
+            NSRange b = [r rangeOfString:p[1] options:0 range:tail];
+            NSRange cut;
+            if (b.location == NSNotFound) cut = a;
+            else cut = NSMakeRange(a.location, NSMaxRange(b) - a.location);
+            r = [r stringByReplacingCharactersInRange:cut withString:@""];
+        }
+    }
+    return [r stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
 @interface Bridge : NSObject <WKScriptMessageHandler>
 @property (nonatomic, weak) WKWebView *web;
 @end
@@ -680,7 +700,9 @@ static NSString *Clamp(NSString *s) {
 }
 
 - (void)searchFirstIdIn:(NSString *)src title:(NSString *)title artist:(NSString *)artist completion:(void (^)(NSString *foundId))completion {
-    NSString *kw = [NSString stringWithFormat:@"%@ %@", Clamp(title), Clamp(artist)];
+    NSString *base = StripBrackets(title);
+    if (!base.length) base = Clamp(title);
+    NSString *kw = [NSString stringWithFormat:@"%@ %@", base, StripBrackets(artist)];
     kw = [kw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!kw.length) { completion(nil); return; }
     NSString *enc = UrlEnc(kw);
