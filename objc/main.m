@@ -5,6 +5,11 @@
 
 static NSString *const kUA = @"Mozilla/5.0 (iPhone; CPU iPhone OS 15_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Mobile/15E148 Safari/604.1";
 
+static NSString *HTTPSify(NSString *u) {
+    if ([u hasPrefix:@"http://"]) return [@"https://" stringByAppendingString:[u substringFromIndex:7]];
+    return u;
+}
+
 static NSString *MD5Hex(NSString *s) {
     const char *c = [s UTF8String];
     unsigned char d[CC_MD5_DIGEST_LENGTH];
@@ -206,7 +211,7 @@ static NSString *MD5Hex(NSString *s) {
             else if ([u isKindOfClass:[NSString class]]) play = u;
         }
         if (play.length > 0) {
-            [weakSelf reply:mid payload:@{@"playUrl": play, @"source": @"酷狗"}];
+            [weakSelf reply:mid payload:@{@"playUrl": HTTPSify(play), @"source": @"酷狗"}];
             return;
         }
         [weakSelf fallbackPlay:hash albumId:albumId mid:mid firstError:errMsg];
@@ -231,7 +236,7 @@ static NSString *MD5Hex(NSString *s) {
             }
         }
         if (p2.length > 0) {
-            [weakSelf reply:mid payload:@{@"playUrl": p2, @"source": @"酷狗"}];
+            [weakSelf reply:mid payload:@{@"playUrl": HTTPSify(p2), @"source": @"酷狗"}];
         } else {
             [weakSelf replyError:mid message:[NSString stringWithFormat:@"无可播音源(%@/%@)", firstError ?: @"-", errMsg ?: @"-"]];
         }

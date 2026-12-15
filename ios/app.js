@@ -162,6 +162,7 @@ function startPlay(url, li) {
   $('#npTitle').textContent = li.dataset.title || '';
   $('#npArtist').textContent = li.dataset.artist || '';
   audio.src = url;
+  audio.dataset.retried = '0';
   audio.play().catch(() => toast('点击播放键开始'));
   updatePlayIcon();
 }
@@ -185,6 +186,13 @@ $('#playBtn').onclick = () => {
 audio.onplay = updatePlayIcon;
 audio.onpause = updatePlayIcon;
 audio.onended = () => { next(); };
+audio.onerror = () => {
+  if (audio.src && audio.src.indexOf('https://') === 0 && audio.dataset.retried !== '1') {
+    audio.dataset.retried = '1';
+    audio.src = audio.src.replace('https://', 'http://');
+    audio.play().catch(() => {});
+  }
+};
 audio.ontimeupdate = () => {
   $('#curTime').textContent = fmt(audio.currentTime);
   if (audio.duration) {
