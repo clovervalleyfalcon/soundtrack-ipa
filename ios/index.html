@@ -2,9 +2,47 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>声轨</title>
 <link rel="stylesheet" href="style.css">
+<style>
+  /* 独立版：iPhone 竖屏适配（覆盖 style.css 里为桌面写的三列播放器） */
+  html,body{-webkit-tap-highlight-color:transparent}
+  .results .row{-webkit-user-select:none;user-select:none}
+  .r-act{opacity:1}
+  .chips{overflow-x:auto;-webkit-overflow-scrolling:touch;flex-wrap:nowrap;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+
+  @media (max-width:560px){
+    .topbar{padding:16px 16px 8px;gap:0}
+    .brand-mark{height:26px;width:28px}
+    .brand-text h1{font-size:20px}
+    .brand-text p{font-size:10px}
+    .sourcebar{padding:0 16px 6px}
+    .chartbar{padding:0 16px 10px;gap:8px}
+    .chart-chip{font-size:12px;padding:7px 11px;flex:0 0 auto}
+    .results-wrap{padding:0 6px 10px}
+    .results .row{grid-template-columns:38px minmax(0,1fr) 46px 54px 34px!important;gap:8px;padding:0 8px;height:56px}
+    .r-cover{width:38px;height:38px}
+    .r-cover .ph{font-size:12px}
+    .r-title .name{font-size:13.5px;line-height:1.25}
+    .r-title .artist{font-size:11px}
+    .r-act button{width:28px;height:28px;border-radius:8px}
+    .r-src .tag{font-size:9px;padding:2px 5px;letter-spacing:0}
+    .player{grid-template-columns:minmax(0,1fr) auto!important;gap:10px;padding:0 12px;padding-bottom:env(safe-area-inset-bottom)}
+    .np-right{display:none!important}
+    .seek{display:none}
+    .np-cover{width:42px;height:42px;border-radius:9px}
+    .np-title{font-size:13px}
+    .np-artist{font-size:11px}
+    .transport{gap:6px}
+    .placeholder h2{font-size:16px}
+    .placeholder p{font-size:12px}
+    .toast{bottom:calc(var(--player-h) + 14px);font-size:12.5px}
+  }
+</style>
 </head>
 <body>
 <div class="grain"></div>
