@@ -163,14 +163,86 @@ function startPlay(url, li) {
   $('#npArtist').textContent = li.dataset.artist || '';
   audio.src = url;
   audio.dataset.retried = '0';
+  msMeta(li.dataset.title, li.dataset.artist);
   audio.play().catch(() => toast('点击播放键开始'));
   updatePlayIcon();
+  clearTimeout(startPlay._t);
+  startPlay._t = setTimeout(preloadNext, 2500);
+}
+
+/* 预取下一首，车机方向盘切歌时不用等网络 */
+async function preloadNext() {
+  const n = neighbor(1);
+  if (!n || n.dataset.playUrl || n.dataset.busy === '1') return;
+  n.dataset.busy = '1';
+  try {
+    const r = await bridge('resolve', { title: n.dataset.title, artist: n.dataset.artist, hash: n.dataset.hash, albumId: n.dataset.albumId });
+    n.dataset.playUrl = r.playUrl;
+    const s = n.querySelector('.r-source');
+    if (s) s.innerHTML = '<span class="tag">酷狗</span>';
+  } catch (e) {
+  } finally {
+    n.dataset.busy = '0';
+  }
+}
+
+/* ---- 系统媒体控制：锁屏、蓝牙、CarPlay 车机「正在播放」---- */
+const MS = ('mediaSession' in navigator) ? navigator.mediaSession : null;
+function msMeta(title, artist) {
+  if (!MS || !window.MediaMetadata) return;
+  try {
+    MS.metadata = new MediaMetadata({
+      title: title || '声轨',
+      artist: artist || 'Soundtrack',
+      album: '声轨 · 在线榜单'
+    });
+  } catch (e) {}
+}
+function msState(s) {
+  if (!MS) return;
+  try { MS.playbackState = s; } catch (e) {}
+}
+let msPosAt = 0;
+function msPos(force) {
+  if (!MS || !MS.setPositionState) return;
+  if (!isFinite(audio.duration) || audio.duration <= 0) return;
+  const now = Date.now();
+  if (!force && now - msPosAt < 1000) return;
+  msPosAt = now;
+  try {
+    MS.setPositionState({
+      duration: audio.duration,
+      playbackRate: audio.playbackRate || 1,
+      position: Math.min(audio.currentTime, audio.duration)
+    });
+  } catch (e) {}
+}
+function msBind() {
+  if (!MS) return;
+  const set = (k, fn) => { try { MS.setActionHandler(k, fn); } catch (e) {} };
+  set('play', () => { audio.play().catch(() => {}); });
+  set('pause', () => audio.pause());
+  set('previoustrack', () => prev());
+  set('nexttrack', () => next());
+  set('stop', () => { audio.pause(); audio.currentTime = 0; });
+  set('seekto', (d) => {
+    if (d && typeof d.seekTime === 'number') { audio.currentTime = d.seekTime; msPos(true); }
+  });
+  set('seekbackward', (d) => {
+    audio.currentTime = Math.max(0, audio.currentTime - ((d && d.seekOffset) || 10));
+    msPos(true);
+  });
+  set('seekforward', (d) => {
+    audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + ((d && d.seekOffset) || 10));
+    msPos(true);
+  });
 }
 
 function updatePlayIcon() {
   const playing = !audio.paused && !!audio.src;
   $('#playBtn').querySelector('.ic-play').hidden = playing;
   $('#playBtn').querySelector('.ic-pause').hidden = !playing;
+  msState(playing ? 'playing' : 'paused');
 }
 
 function fmt(t) {
@@ -199,6 +271,7 @@ audio.ontimeupdate = () => {
     $('#durTime').textContent = fmt(audio.duration);
     $('#seekFill').style.width = (audio.currentTime / audio.duration * 100) + '%';
   }
+  msPos(false);
 };
 $('#seekTrack').onclick = (e) => {
   if (!audio.duration) return;
@@ -237,4 +310,5 @@ document.addEventListener('click', function unlock() {
   a.play().catch(() => {});
 }, true);
 
+msBind();
 loadCharts();
