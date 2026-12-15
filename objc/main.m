@@ -3,6 +3,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CommonCrypto/CommonCrypto.h>
 
+static NSString *const kUA = @"Mozilla/5.0 (iPhone; CPU iPhone OS 15_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Mobile/15E148 Safari/604.1";
+
 static NSString *MD5Hex(NSString *s) {
     const char *c = [s UTF8String];
     unsigned char d[CC_MD5_DIGEST_LENGTH];
@@ -33,15 +35,16 @@ static NSString *MD5Hex(NSString *s) {
             @{@"id": @"top500", @"name": @"酷狗TOP500"}
         ]];
     } else if ([action isEqualToString:@"chart"]) {
-        [self fetchChart:args[@"id"] page:[args[@"page"] integerValue] mid:mid];
+        [self fetchChart:args[@"id"] page:[args[@"page"] integerValue] mid:mid retry:1];
     } else if ([action isEqualToString:@"resolve"]) {
         [self resolveTitle:args[@"title"] artist:args[@"artist"] hash:args[@"hash"] mid:mid];
+    } else if ([action isEqualToString:@"diag"]) {
+        [self runDiag:mid];
     }
 }
 
 - (void)reply:(NSNumber *)mid payload:(id)payload {
-    NSDictionary *obj = @{@"id": mid ?: @0, @"data": payload ?: @{}};
-    [self sendJSON:obj];
+    [self sendJSON:@{@"id": mid ?: @0, @"data": payload ?: @{}}];
 }
 
 - (void)replyError:(NSNumber *)mid message:(NSString *)msg {
@@ -58,37 +61,73 @@ static NSString *MD5Hex(NSString *s) {
     });
 }
 
-- (void)getJSON:(NSString *)urlString completion:(void (^)(id obj, NSError *err))completion {
-    NSURL *url = [NSURL URLWithString:urlString];
-    if (!url) { completion(nil, [NSError errorWithDomain:@"bridge" code:1 userInfo:nil]); return; }
+// 依次尝试多条线路，任一成功即返回；失败原因串起来给前端看
+- (void)getJSONAny:(NSArray<NSString *> *)urls at:(NSInteger)idx completion:(void (^)(id obj, NSString *errMsg))completion {
+    if (idx >= (NSInteger)urls.count) {
+        completion(nil, @"所有线路均失败");
+        return;
+    }
+    NSString *u = urls[idx];
+    NSURL *url = [NSURL URLWithString:u];
+    if (!url) { [self getJSONAny:urls at:idx + 1 completion:completion]; return; }
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
-    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 15_4_1 like Mac OS X) AppleWebKit/605.1.15" forHTTPHeaderField:@"User-Agent"];
-    req.timeoutInterval = 15;
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-        if (err || !data) { completion(nil, err ?: [NSError errorWithDomain:@"bridge" code:2 userInfo:nil]); return; }
-        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        completion(obj, obj ? nil : [NSError errorWithDomain:@"bridge" code:3 userInfo:nil]);
-    }];
-    [task resume];
+    req.timeoutInterval = 12;
+    [req setValue:kUA forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"*/*" forHTTPHeaderField:@"Accept"];
+    __weak typeof(self) weakSelf = self;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSString *why = nil;
+        id obj = nil;
+        if (err) {
+            why = [NSString stringWithFormat:@"%@%ld", err.domain, (long)err.code];
+        } else {
+            NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+            if (code >= 400) {
+                why = [NSString stringWithFormat:@"HTTP%ld", (long)code];
+            } else if (!data.length) {
+                why = @"空响应";
+            } else {
+                obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if (!obj) why = @"非JSON";
+            }
+        }
+        if (obj) { completion(obj, nil); return; }
+        NSLog(@"[bridge] fallback %@ -> %@", u, why);
+        [weakSelf getJSONAny:urls at:idx + 1 completion:completion];
+    }] resume];
 }
 
-- (void)fetchChart:(NSString *)cid page:(NSInteger)page mid:(NSNumber *)mid {
+- (void)fetchChart:(NSString *)cid page:(NSInteger)page mid:(NSNumber *)mid retry:(NSInteger)retry {
     if (page < 1) page = 1;
-    NSString *url = nil;
+    NSString *path = nil;
     if ([cid isEqualToString:@"douyin"]) {
-        url = [NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/special/song?specialid=8540649&page=%ld&pagesize=30&version=9108", (long)page];
+        path = [NSString stringWithFormat:@"/api/v3/special/song?specialid=8540649&page=%ld&pagesize=30&version=9108", (long)page];
     } else if ([cid isEqualToString:@"huayu"]) {
-        url = [NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/special/song?specialid=1534571&page=%ld&pagesize=30&version=9108", (long)page];
+        path = [NSString stringWithFormat:@"/api/v3/special/song?specialid=1534571&page=%ld&pagesize=30&version=9108", (long)page];
     } else if ([cid isEqualToString:@"dj"]) {
-        url = [NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/rank/song?rankid=24971&page=%ld&pagesize=30&version=9108", (long)page];
+        path = [NSString stringWithFormat:@"/api/v3/rank/song?rankid=24971&page=%ld&pagesize=30&version=9108", (long)page];
     } else {
-        url = [NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/rank/song?rankid=8888&page=%ld&pagesize=30&version=9108", (long)page];
+        path = [NSString stringWithFormat:@"/api/v3/rank/song?rankid=8888&page=%ld&pagesize=30&version=9108", (long)page];
     }
-    [self getJSON:url completion:^(id obj, NSError *err) {
-        if (err || ![obj isKindOfClass:[NSDictionary class]]) { [self replyError:mid message:@"榜单请求失败"]; return; }
-        NSDictionary *data = obj[@"data"];
-        NSArray *info = [data[@"info"] isKindOfClass:[NSArray class]] ? data[@"info"] : @[];
-        NSInteger total = [data[@"total"] integerValue];
+    NSArray *bases = @[@"https://mobileservice.kugou.com", @"https://mobiles.kugou.com", @"http://mobilecdn.kugou.com"];
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSString *b in bases) [urls addObject:[b stringByAppendingString:path]];
+
+    __weak typeof(self) weakSelf = self;
+    [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
+        if (errMsg || ![obj isKindOfClass:[NSDictionary class]]) {
+            if (retry > 0) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [weakSelf fetchChart:cid page:page mid:mid retry:retry - 1];
+                });
+                return;
+            }
+            [weakSelf replyError:mid message:[NSString stringWithFormat:@"榜单请求失败(%@)", errMsg ?: @"格式异常"]];
+            return;
+        }
+        NSDictionary *d = obj[@"data"];
+        NSArray *info = ([d isKindOfClass:[NSDictionary class]] && [d[@"info"] isKindOfClass:[NSArray class]]) ? d[@"info"] : @[];
+        NSInteger total = [d isKindOfClass:[NSDictionary class]] ? [d[@"total"] integerValue] : 0;
         NSInteger base = (page - 1) * 30;
         NSMutableArray *songs = [NSMutableArray array];
         NSInteger idx = 0;
@@ -102,8 +141,11 @@ static NSString *MD5Hex(NSString *s) {
                 artist = [filename substringToIndex:r.location];
                 title = [filename substringFromIndex:NSMaxRange(r)];
             }
+            if (title.length == 0 && [it[@"songname"] isKindOfClass:[NSString class]]) title = it[@"songname"];
+            if (artist.length == 0 && [it[@"singername"] isKindOfClass:[NSString class]]) artist = it[@"singername"];
             NSInteger duration = [it[@"duration"] integerValue];
-            NSString *durText = [NSString stringWithFormat:@"%ld:%02ld", (long)(duration / 60), (long)(duration % 60)];
+            if (duration <= 0 && it[@"timelength"]) duration = [it[@"timelength"] integerValue] / 1000;
+            NSString *durText = duration > 0 ? [NSString stringWithFormat:@"%ld:%02ld", (long)(duration / 60), (long)(duration % 60)] : @"--:--";
             [songs addObject:@{
                 @"index": @(base + idx + 1),
                 @"title": title ?: @"",
@@ -114,38 +156,49 @@ static NSString *MD5Hex(NSString *s) {
             }];
             idx++;
         }
-        NSInteger loaded = base + (NSInteger)info.count;
-        BOOL hasMore = total > 0 ? (loaded < total) : (info.count >= 30);
-        [self reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded), @"hasMore": @(hasMore), @"page": @(page)}];
+        NSInteger loaded = base + (NSInteger)songs.count;
+        BOOL hasMore = total > 0 ? (loaded < total) : (songs.count >= 30);
+        [weakSelf reply:mid payload:@{@"songs": songs, @"total": @(total > 0 ? total : loaded), @"hasMore": @(hasMore), @"page": @(page)}];
     }];
 }
 
 - (void)resolveTitle:(NSString *)title artist:(NSString *)artist hash:(NSString *)hash mid:(NSNumber *)mid {
-    if (hash.length == 0) {
-        NSString *kw = [NSString stringWithFormat:@"%@ %@", title ?: @"", artist ?: @""];
-        NSCharacterSet *allowed = [NSCharacterSet URLQueryAllowedCharacterSet];
-        NSString *enc = [kw stringByAddingPercentEncodingWithAllowedCharacters:allowed];
-        NSString *url = [NSString stringWithFormat:@"http://mobilecdn.kugou.com/api/v3/search/song?keyword=%@&page=1&pagesize=10&format=json&showtype=1", enc];
-        [self getJSON:url completion:^(id obj, NSError *err) {
-            NSArray *info = [obj isKindOfClass:[NSDictionary class]] ? obj[@"data"][@"info"] : nil;
-            if (![info isKindOfClass:[NSArray class]] || info.count == 0) {
-                [self replyError:mid message:@"没搜到这首歌"];
-                return;
-            }
-            NSDictionary *best = info[0];
-            NSString *h = [best[@"hash"] isKindOfClass:[NSString class]] ? best[@"hash"] : @"";
-            if (h.length == 0) { [self replyError:mid message:@"这首歌没有可用音源"]; return; }
-            [self resolveByHash:h albumId:best[@"album_id"] mid:mid source:best[@"source"] ?: @""];
-        }];
+    if (hash.length > 0) {
+        [self resolveByHash:hash albumId:nil mid:mid];
         return;
     }
-    [self resolveByHash:hash albumId:nil mid:mid source:@""];
+    NSString *kw = [NSString stringWithFormat:@"%@ %@", title ?: @"", artist ?: @""];
+    NSString *enc = [kw stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
+    NSString *path = [NSString stringWithFormat:@"/api/v3/search/song?keyword=%@&page=1&pagesize=10&format=json&showtype=1", enc];
+    NSArray *bases = @[@"https://mobileservice.kugou.com", @"https://mobiles.kugou.com", @"http://mobilecdn.kugou.com"];
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSString *b in bases) [urls addObject:[b stringByAppendingString:path]];
+
+    __weak typeof(self) weakSelf = self;
+    [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
+        NSArray *info = nil;
+        if ([obj isKindOfClass:[NSDictionary class]]) {
+            id dd = obj[@"data"];
+            if ([dd isKindOfClass:[NSDictionary class]] && [dd[@"info"] isKindOfClass:[NSArray class]]) info = dd[@"info"];
+        }
+        if (!info.count) {
+            [weakSelf replyError:mid message:[NSString stringWithFormat:@"没搜到音源(%@)", errMsg ?: @"0结果"]];
+            return;
+        }
+        NSDictionary *best = info[0];
+        NSString *h = [best[@"hash"] isKindOfClass:[NSString class]] ? best[@"hash"] : @"";
+        if (h.length == 0) { [weakSelf replyError:mid message:@"这首歌没有可用音源"]; return; }
+        [weakSelf resolveByHash:h albumId:best[@"album_id"] mid:mid];
+    }];
 }
 
-- (void)resolveByHash:(NSString *)hash albumId:(id)albumId mid:(NSNumber *)mid source:(NSString *)source {
+- (void)resolveByHash:(NSString *)hash albumId:(id)albumId mid:(NSNumber *)mid {
     NSString *key = MD5Hex([hash stringByAppendingString:@"kgcloudv2"]);
-    NSString *url = [NSString stringWithFormat:@"http://trackercdn.kugou.com/i/v2/?key=%@&hash=%@&br=hq&appid=1005&pid=2&cmd=25&behavior=play", key, hash];
-    [self getJSON:url completion:^(id obj, NSError *err) {
+    NSString *path = [NSString stringWithFormat:@"/i/v2/?key=%@&hash=%@&br=hq&appid=1005&pid=2&cmd=25&behavior=play", key, hash];
+    NSArray *urls = @[[@"https://trackercdn.kugou.com" stringByAppendingString:path],
+                      [@"http://trackercdn.kugou.com" stringByAppendingString:path]];
+    __weak typeof(self) weakSelf = self;
+    [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
         NSString *play = nil;
         if ([obj isKindOfClass:[NSDictionary class]]) {
             id u = obj[@"url"];
@@ -153,25 +206,63 @@ static NSString *MD5Hex(NSString *s) {
             else if ([u isKindOfClass:[NSString class]]) play = u;
         }
         if (play.length > 0) {
-            [self reply:mid payload:@{@"playUrl": play, @"source": source.length ? source : @"酷狗"}];
+            [weakSelf reply:mid payload:@{@"playUrl": play, @"source": @"酷狗"}];
             return;
         }
-        NSString *mid32 = MD5Hex([NSString stringWithFormat:@"%@%.0f", hash, [[NSDate date] timeIntervalSince1970]]);
-        NSString *album = albumId ? [albumId description] : @"0";
-        NSString *fb = [NSString stringWithFormat:@"https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash=%@&album_id=%@&mid=%@&platid=4&_=%.0f", hash, album, mid32, [[NSDate date] timeIntervalSince1970] * 1000];
-        [self getJSON:fb completion:^(id obj2, NSError *err2) {
-            NSString *p2 = nil;
-            if ([obj2 isKindOfClass:[NSDictionary class]]) {
-                id d = obj2[@"data"];
-                if ([d isKindOfClass:[NSDictionary class]] && [d[@"play_url"] isKindOfClass:[NSString class]]) p2 = d[@"play_url"];
-            }
-            if (p2.length > 0) {
-                [self reply:mid payload:@{@"playUrl": p2, @"source": source.length ? source : @"酷狗"}];
-            } else {
-                [self replyError:mid message:@"该曲目暂无可用音源"];
-            }
-        }];
+        [weakSelf fallbackPlay:hash albumId:albumId mid:mid firstError:errMsg];
     }];
+}
+
+- (void)fallbackPlay:(NSString *)hash albumId:(id)albumId mid:(NSNumber *)mid firstError:(NSString *)firstError {
+    NSString *mid32 = MD5Hex([NSString stringWithFormat:@"%@%.0f", hash, [[NSDate date] timeIntervalSince1970]]);
+    NSString *album = albumId ? [albumId description] : @"0";
+    NSString *path = [NSString stringWithFormat:@"/yy/index.php?r=play/getdata&hash=%@&album_id=%@&mid=%@&platid=4&_=%.0f", hash, album, mid32, [[NSDate date] timeIntervalSince1970] * 1000];
+    NSArray *urls = @[[@"https://wwwapi.kugou.com" stringByAppendingString:path]];
+    __weak typeof(self) weakSelf = self;
+    [self getJSONAny:urls at:0 completion:^(id obj, NSString *errMsg) {
+        NSString *p2 = nil;
+        if ([obj isKindOfClass:[NSDictionary class]]) {
+            id d = obj[@"data"];
+            if ([d isKindOfClass:[NSDictionary class]]) {
+                id pu = d[@"play_url"];
+                if ([pu isKindOfClass:[NSString class]]) p2 = pu;
+                id bu = d[@"backup_url"];
+                if (p2.length == 0 && [bu isKindOfClass:[NSString class]]) p2 = bu;
+            }
+        }
+        if (p2.length > 0) {
+            [weakSelf reply:mid payload:@{@"playUrl": p2, @"source": @"酷狗"}];
+        } else {
+            [weakSelf replyError:mid message:[NSString stringWithFormat:@"无可播音源(%@/%@)", firstError ?: @"-", errMsg ?: @"-"]];
+        }
+    }];
+}
+
+- (void)runDiag:(NSNumber *)mid {
+    NSMutableArray *lines = [NSMutableArray array];
+    [lines addObject:[NSString stringWithFormat:@"系统 %@", [[UIDevice currentDevice] systemVersion]]];
+    [lines addObject:@"线路测试："];
+    NSArray *urls = @[@"https://mobileservice.kugou.com/api/v3/rank/song?rankid=8888&page=1&pagesize=1&version=9108",
+                      @"http://mobilecdn.kugou.com/api/v3/rank/song?rankid=8888&page=1&pagesize=1&version=9108"];
+    __block NSInteger done = 0;
+    for (NSString *u in urls) {
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:u]];
+        req.timeoutInterval = 10;
+        [req setValue:kUA forHTTPHeaderField:@"User-Agent"];
+        [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+            NSString *tag = [u hasPrefix:@"https"] ? @"HTTPS" : @"HTTP";
+            NSString *res;
+            if (err) res = [NSString stringWithFormat:@"%@ 失败 %@%ld", tag, err.domain, (long)err.code];
+            else res = [NSString stringWithFormat:@"%@ %ld / %lu 字节", tag, (long)[(NSHTTPURLResponse *)resp statusCode], (unsigned long)data.length];
+            @synchronized (lines) {
+                [lines addObject:res];
+                done++;
+                if (done == (NSInteger)urls.count) {
+                    [self reply:mid payload:@{@"text": [lines componentsJoinedByString:@"\n"]}];
+                }
+            }
+        }] resume];
+    }
 }
 
 @end

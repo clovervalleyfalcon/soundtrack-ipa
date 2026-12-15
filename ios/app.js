@@ -73,8 +73,15 @@ async function openChart(c, btn) {
   try {
     await loadPage(1, true);
   } catch (e) {
-    setStatus('');
+    setStatus('加载失败');
     toast('榜单加载失败：' + e.message);
+    clearTimeout(openChart._t);
+    openChart._t = setTimeout(() => {
+      if (state.id === c.id) {
+        setStatus('正在重试…');
+        loadPage(1, true).then(() => setStatus('已恢复')).catch(() => setStatus('仍失败，检查网络'));
+      }
+    }, 2500);
   }
 }
 

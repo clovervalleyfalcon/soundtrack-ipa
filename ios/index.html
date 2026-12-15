@@ -12,7 +12,8 @@
   html,body{-webkit-tap-highlight-color:transparent}
   .results .row{-webkit-user-select:none;user-select:none}
   .r-act{opacity:1}
-  .chips{overflow-x:auto;-webkit-overflow-scrolling:touch;flex-wrap:nowrap;scrollbar-width:none}
+  .sourcebar-label,.chartbar .sourcebar-label{flex:0 0 auto;white-space:nowrap}
+  .chips{overflow-x:auto;-webkit-overflow-scrolling:touch;flex-wrap:nowrap;scrollbar-width:none;min-width:0}
   .chips::-webkit-scrollbar{display:none}
 
   @media (max-width:560px){
@@ -31,9 +32,14 @@
     .r-title .artist{font-size:11px}
     .r-act button{width:28px;height:28px;border-radius:8px}
     .r-src .tag{font-size:9px;padding:2px 5px;letter-spacing:0}
-    .player{grid-template-columns:minmax(0,1fr) auto!important;gap:10px;padding:0 12px;padding-bottom:env(safe-area-inset-bottom)}
+    :root{--player-h:112px}
+    .player{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto auto;align-content:center;
+      gap:5px!important;padding:8px 14px calc(8px + env(safe-area-inset-bottom))!important}
     .np-right{display:none!important}
-    .seek{display:none}
+    .np-center{gap:5px}
+    .transport{justify-content:center}
+    .seek{display:flex!important;width:100%}
+    .seek-track{flex:1}
     .np-cover{width:42px;height:42px;border-radius:9px}
     .np-title{font-size:13px}
     .np-artist{font-size:11px}
