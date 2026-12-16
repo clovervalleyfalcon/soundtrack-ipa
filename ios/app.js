@@ -34,9 +34,12 @@ window.__bridgeReply = function (payload) {
   else p.resolve(payload.data);
 };
 
-const state = { mode: 'chart', keyword: '', id: null, name: '', page: 0, total: 0, hasMore: false, loading: false, loaded: 0, source: 'kugou' };
+const state = { mode: 'chart', keyword: '', id: null, name: '', page: 0, total: 0, hasMore: false, loading: false, loaded: 0, source: 'kugou', playlists: [], playlistId: null };
 const SRC_NAME = { kugou: '酷狗', kuwo: '酷我', netease: '网易云', migu: '咪咕', qq: 'QQ' };
 let currentRow = null;
+
+const ICON_HEART = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 20.1l-1.05-.95C6.1 14.7 3 11.9 3 8.6 3 5.9 5.2 3.8 7.9 3.8c1.6 0 3.1.75 4.1 1.95C13 4.55 14.5 3.8 16.1 3.8 18.8 3.8 21 5.9 21 8.6c0 3.3-3.1 6.1-7.95 10.55L12 20.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+const ICON_HEART_ON = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 20.1l-1.05-.95C6.1 14.7 3 11.9 3 8.6 3 5.9 5.2 3.8 7.9 3.8c1.6 0 3.1.75 4.1 1.95C13 4.55 14.5 3.8 16.1 3.8 18.8 3.8 21 5.9 21 8.6c0 3.3-3.1 6.1-7.95 10.55L12 20.1z" fill="currentColor"/></svg>';
 
 function setSource(id) {
   state.source = id || 'kugou';
@@ -75,6 +78,7 @@ async function loadCharts() {
 
 async function openChart(c, btn) {
   document.querySelectorAll('.chart-chip').forEach((x) => x.classList.remove('on'));
+  $('#myListChip').classList.remove('on');
   btn.classList.add('on');
   $('#results').innerHTML = '';
   $('#placeholder').hidden = true;
@@ -127,6 +131,7 @@ async function doSearch(force) {
   if (!kw) { el.focus(); return; }
   if (!force && state.mode === 'search' && state.keyword === kw && state.loaded > 0) { el.blur(); return; }
   document.querySelectorAll('.chart-chip').forEach((x) => x.classList.remove('on'));
+  $('#myListChip').classList.remove('on');
   $('#results').innerHTML = '';
   const ph = $('#placeholder');
   ph.hidden = true;
@@ -191,7 +196,13 @@ function addRow(s) {
     '<div class="r-album">—</div>' +
     '<div class="r-dur">' + (esc(s.duration) || '—') + '</div>' +
     '<div class="r-source"><span class="tag">' + (SRC_NAME[s.source] || '在线') + '</span></div>' +
-    '<div class="r-act"><button class="a-play" title="播放">' + ICON_PLAY + '</button></div>';
+    '<div class="r-act">' +
+    '<button class="a-fav" title="收藏到歌单">' + ICON_HEART + '</button>' +
+    '<button class="a-play" title="播放">' + ICON_PLAY + '</button>' +
+    '</div>';
+  const favBtn = li.querySelector('.a-fav');
+  updateFavIcon(favBtn, favedCount(s) > 0);
+  favBtn.onclick = (e) => { e.stopPropagation(); openFavSheet(s, li); };
   li.querySelector('.a-play').onclick = (e) => { e.stopPropagation(); playRow(li); };
   li.onclick = () => playRow(li);
   $('#results').appendChild(li);
@@ -385,5 +396,316 @@ document.addEventListener('click', function unlock() {
   a.play().catch(() => {});
 }, true);
 
+/* ================= 个人歌单 ================= */
+const PL_KEY = 'soundtrack.playlists';
+
+function songKey(s) {
+  return (s.source || 'kugou') + '|' + (s.srcId || s.hash || '') + '|' + (s.title || '') + '|' + (s.artist || '');
+}
+function pickSongFields(s) {
+  return {
+    title: s.title || '', artist: s.artist || '', duration: s.duration || '--:--',
+    hash: s.hash || '', albumId: s.albumId || '',
+    srcId: s.srcId || s.hash || '', source: s.source || 'kugou'
+  };
+}
+function favedLists(s) {
+  const k = songKey(s);
+  return state.playlists.filter((p) => (p.songs || []).some((x) => songKey(x) === k));
+}
+function favedCount(s) { return favedLists(s).length; }
+function updateFavIcon(btn, on) {
+  if (!btn) return;
+  btn.classList.toggle('on', !!on);
+  btn.innerHTML = on ? ICON_HEART_ON : ICON_HEART;
+}
+function newPlaylistId() {
+  return 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function updateMyListChip() {
+  const c = $('#myListCount');
+  if (c) c.textContent = state.playlists.length ? String(state.playlists.length) : '';
+}
+
+let plSaveTimer = null;
+function savePlaylists() {
+  clearTimeout(plSaveTimer);
+  plSaveTimer = setTimeout(() => {
+    bridge('kvSet', { key: PL_KEY, value: JSON.stringify(state.playlists) }).catch(() => {
+      toast('歌单保存失败，请重试');
+    });
+  }, 200);
+}
+
+async function loadPlaylists() {
+  try {
+    const r = await bridge('kvGet', { key: PL_KEY });
+    const raw = (r && r.value) ? r.value : '';
+    const arr = raw ? JSON.parse(raw) : [];
+    state.playlists = Array.isArray(arr) ? arr.filter((p) => p && p.id && p.name) : [];
+    state.playlists.forEach((p) => { if (!Array.isArray(p.songs)) p.songs = []; });
+  } catch (e) {
+    state.playlists = [];
+  }
+  updateMyListChip();
+}
+
+/* ---------- 通用底部弹层 ---------- */
+function showSheet(cfg) {
+  const sheet = $('#sheet');
+  const body = $('#sheetBody');
+  const acts = $('#sheetActions');
+  $('#sheetTitle').textContent = cfg.title || '';
+  body.innerHTML = '';
+  acts.innerHTML = '';
+
+  if (cfg.text) {
+    const p = document.createElement('div');
+    p.className = 'sheet-text';
+    p.textContent = cfg.text;
+    body.appendChild(p);
+  }
+  let inputEl = null;
+  if (cfg.input) {
+    inputEl = document.createElement('input');
+    inputEl.className = 'sheet-input';
+    inputEl.type = 'text';
+    inputEl.setAttribute('autocomplete', 'off');
+    inputEl.setAttribute('autocorrect', 'off');
+    inputEl.setAttribute('autocapitalize', 'off');
+    inputEl.maxLength = 40;
+    inputEl.placeholder = cfg.input.placeholder || '';
+    inputEl.value = cfg.input.value || '';
+    body.appendChild(inputEl);
+  }
+  (cfg.items || []).forEach((it) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sheet-item';
+    b.innerHTML = '<span class="nm">' + esc(it.label) + '</span>' +
+      (it.count != null ? '<span class="ct">' + it.count + ' 首</span>' : '') +
+      (it.checked ? '<span class="ck">✓</span>' : '');
+    b.onclick = it.onClick;
+    body.appendChild(b);
+  });
+  const list = cfg.actions || [];
+  acts.style.display = list.length ? 'flex' : 'none';
+  list.forEach((a) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sheet-btn' + (a.primary ? ' primary' : '') + (a.danger ? ' danger' : '');
+    b.textContent = a.label;
+    b.onclick = () => { if (a.onClick) a.onClick(inputEl ? inputEl.value : null, inputEl); };
+    acts.appendChild(b);
+  });
+
+  sheet.hidden = false;
+  requestAnimationFrame(() => sheet.classList.add('show'));
+  if (inputEl) setTimeout(() => { try { inputEl.focus(); } catch (e) {} }, 150);
+}
+function hideSheet() {
+  const sheet = $('#sheet');
+  if (!sheet || sheet.hidden) return;
+  sheet.classList.remove('show');
+  setTimeout(() => { sheet.hidden = true; }, 190);
+}
+
+/* ---------- 收藏 ---------- */
+function openFavSheet(song, li) {
+  if (!state.playlists.length) { promptNewPlaylist(song, li); return; }
+  const k = songKey(song);
+  showSheet({
+    title: '收藏到歌单',
+    text: '「' + (song.title || '') + '」',
+    items: state.playlists.map((p) => ({
+      label: p.name,
+      count: p.songs.length,
+      checked: p.songs.some((x) => songKey(x) === k),
+      onClick: () => toggleInPlaylist(p.id, song, li)
+    })),
+    actions: [
+      { label: '＋ 新建歌单', onClick: () => promptNewPlaylist(song, li) },
+      { label: '关闭', onClick: hideSheet }
+    ]
+  });
+}
+
+function toggleInPlaylist(pid, song, li) {
+  const pl = state.playlists.find((p) => p.id === pid);
+  if (!pl) return;
+  const k = songKey(song);
+  const idx = pl.songs.findIndex((x) => songKey(x) === k);
+  let added;
+  if (idx >= 0) { pl.songs.splice(idx, 1); added = false; }
+  else { pl.songs.push(pickSongFields(song)); added = true; }
+  savePlaylists();
+  updateMyListChip();
+  if (li) updateFavIcon(li.querySelector('.a-fav'), favedCount(song) > 0);
+  toast(added ? ('已收藏到「' + pl.name + '」') : ('已从「' + pl.name + '」移出'));
+  hideSheet();
+  if (state.mode === 'playlist' && state.playlistId === pid) {
+    setTimeout(() => openPlaylist(pid), 200);
+  }
+}
+
+function promptNewPlaylist(song, li) {
+  showSheet({
+    title: '新建歌单',
+    text: song ? ('把「' + (song.title || '') + '」放进去') : '',
+    input: { placeholder: '给歌单起个名字，比如 通勤路上', value: '' },
+    actions: [
+      { label: '取消', onClick: hideSheet },
+      {
+        label: '创建', primary: true,
+        onClick: (val, inputEl) => {
+          const name = (val || '').trim();
+          if (!name) { if (inputEl) inputEl.focus(); return; }
+          const pl = { id: newPlaylistId(), name: name, songs: [] };
+          if (song) pl.songs.push(pickSongFields(song));
+          state.playlists.push(pl);
+          savePlaylists();
+          updateMyListChip();
+          if (li) updateFavIcon(li.querySelector('.a-fav'), true);
+          hideSheet();
+          toast('已创建「' + name + '」' + (song ? '，并收藏了这首歌' : ''));
+          if (state.mode === 'playlists') renderPlaylists();
+          else if (state.mode === 'playlist' && state.playlistId) setTimeout(() => openPlaylist(state.playlistId), 200);
+        }
+      }
+    ]
+  });
+}
+
+/* ---------- 歌单列表 / 详情 ---------- */
+function renderPlaylists() {
+  state.mode = 'playlists';
+  state.playlistId = null;
+  state.id = null; state.name = ''; state.keyword = '';
+  state.page = 0; state.total = 0; state.hasMore = false; state.loading = false; state.loaded = 0;
+  $('#results').innerHTML = '';
+  $('#placeholder').hidden = true;
+  document.querySelectorAll('.chart-chip').forEach((x) => x.classList.remove('on'));
+  $('#myListChip').classList.add('on');
+  document.querySelector('.results-wrap').scrollTop = 0;
+  setStatus('我的歌单 · ' + state.playlists.length + ' 个');
+
+  const ul = $('#results');
+
+  const add = document.createElement('li');
+  add.className = 'row pl-row pl-add';
+  add.innerHTML =
+    '<div class="r-cover"><span class="ph idx">+</span></div>' +
+    '<div class="r-title"><div class="name">新建歌单</div><div class="artist">建一个自己的歌单</div></div>' +
+    '<div class="r-album">—</div><div class="r-dur">—</div><div class="r-source"></div>' +
+    '<div class="r-act"></div>';
+  add.onclick = () => promptNewPlaylist(null, null);
+  ul.appendChild(add);
+
+  if (!state.playlists.length) {
+    setStatus('还没有歌单 · 点上面那行新建一个');
+    return;
+  }
+
+  state.playlists.forEach((pl) => {
+    const li = document.createElement('li');
+    li.className = 'row pl-row';
+    li.innerHTML =
+      '<div class="r-cover"><span class="ph idx">♪</span></div>' +
+      '<div class="r-title"><div class="name">' + esc(pl.name) + '</div>' +
+      '<div class="artist">' + pl.songs.length + ' 首</div></div>' +
+      '<div class="r-album">—</div><div class="r-dur">—</div><div class="r-source"></div>' +
+      '<div class="r-act">' +
+      '<button class="a-rename" title="改名">✎</button>' +
+      '<button class="a-del" title="删除">✕</button>' +
+      '</div>';
+    li.onclick = () => openPlaylist(pl.id);
+    li.querySelector('.a-rename').onclick = (e) => { e.stopPropagation(); renamePlaylist(pl.id); };
+    li.querySelector('.a-del').onclick = (e) => { e.stopPropagation(); deletePlaylist(pl.id); };
+    ul.appendChild(li);
+  });
+}
+
+function openPlaylist(pid) {
+  const pl = state.playlists.find((p) => p.id === pid);
+  if (!pl) { renderPlaylists(); return; }
+  state.mode = 'playlist';
+  state.playlistId = pid;
+  state.id = null; state.name = pl.name; state.keyword = '';
+  state.page = 0; state.total = pl.songs.length; state.hasMore = false;
+  state.loading = false; state.loaded = 0;
+  $('#results').innerHTML = '';
+  $('#placeholder').hidden = true;
+  document.querySelectorAll('.chart-chip').forEach((x) => x.classList.remove('on'));
+  $('#myListChip').classList.add('on');
+  document.querySelector('.results-wrap').scrollTop = 0;
+
+  if (!pl.songs.length) {
+    setStatus('「' + pl.name + '」还是空的');
+    const ph = $('#placeholder');
+    ph.hidden = false;
+    const h = ph.querySelector('h2'), p = ph.querySelector('p');
+    if (h) h.textContent = '这个歌单还没有歌';
+    if (p) p.textContent = '在榜单或搜索结果里，点每首歌右边的心形就能收藏';
+    return;
+  }
+
+  pl.songs.forEach((s, i) => { addRow(Object.assign({}, s, { index: i + 1 })); state.loaded += 1; });
+  setStatus('「' + pl.name + '」 · ' + pl.songs.length + ' 首');
+}
+
+function renamePlaylist(pid) {
+  const pl = state.playlists.find((p) => p.id === pid);
+  if (!pl) return;
+  showSheet({
+    title: '重命名歌单',
+    input: { placeholder: '新的名字', value: pl.name },
+    actions: [
+      { label: '取消', onClick: hideSheet },
+      {
+        label: '保存', primary: true,
+        onClick: (val, inputEl) => {
+          const name = (val || '').trim();
+          if (!name) { if (inputEl) inputEl.focus(); return; }
+          pl.name = name;
+          savePlaylists();
+          hideSheet();
+          if (state.mode === 'playlists') renderPlaylists();
+          else if (state.mode === 'playlist' && state.playlistId === pid) {
+            setStatus('「' + name + '」 · ' + pl.songs.length + ' 首');
+          }
+          toast('改好了：' + name);
+        }
+      }
+    ]
+  });
+}
+
+function deletePlaylist(pid) {
+  const pl = state.playlists.find((p) => p.id === pid);
+  if (!pl) return;
+  showSheet({
+    title: '删除歌单',
+    text: '「' + pl.name + '」里的 ' + pl.songs.length + ' 首歌会一起删掉，删了找不回来。',
+    actions: [
+      { label: '取消', onClick: hideSheet },
+      {
+        label: '删除', danger: true,
+        onClick: () => {
+          state.playlists = state.playlists.filter((p) => p.id !== pid);
+          savePlaylists();
+          updateMyListChip();
+          hideSheet();
+          renderPlaylists();
+          toast('已删除「' + pl.name + '」');
+        }
+      }
+    ]
+  });
+}
+
+$('#myListChip').onclick = () => renderPlaylists();
+$('#sheetMask').onclick = hideSheet;
+
 msBind();
+loadPlaylists();
 loadCharts();

@@ -48,6 +48,10 @@ public class Bridge {
         this.web = w;
     }
 
+    private android.content.SharedPreferences prefs() {
+        return act.getSharedPreferences("soundtrack", Context.MODE_PRIVATE);
+    }
+
     // ================= 入口 =================
 
     @JavascriptInterface
@@ -92,6 +96,27 @@ public class Bridge {
                 JSONObject p = new JSONObject();
                 p.put("text", "系统 Android " + android.os.Build.VERSION.RELEASE + " / SDK " + android.os.Build.VERSION.SDK_INT);
                 reply(id, p);
+            } else if ("kvGet".equals(action)) {
+                String key = args.optString("key", "");
+                if (key.length() == 0) {
+                    replyError(id, "缺少 key");
+                } else {
+                    String v = prefs().getString(key, "");
+                    JSONObject p = new JSONObject();
+                    p.put("value", v == null ? "" : v);
+                    reply(id, p);
+                }
+            } else if ("kvSet".equals(action)) {
+                String key = args.optString("key", "");
+                if (key.length() == 0) {
+                    replyError(id, "缺少 key");
+                } else {
+                    String v = args.optString("value", "");
+                    prefs().edit().putString(key, v).commit();
+                    JSONObject p = new JSONObject();
+                    p.put("ok", 1);
+                    reply(id, p);
+                }
             }
         } catch (Throwable t) {
             replyError(id, "处理失败");

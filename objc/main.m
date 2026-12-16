@@ -89,6 +89,26 @@ static NSString *StripBrackets(NSString *s) {
         [self pickSource:args[@"current"] mid:mid];
     } else if ([action isEqualToString:@"diag"]) {
         [self runDiag:mid];
+    } else if ([action isEqualToString:@"kvGet"]) {
+        NSString *key = args[@"key"];
+        if (![key isKindOfClass:[NSString class]] || !key.length) {
+            [self replyError:mid message:@"缺少 key"];
+        } else {
+            id v = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+            [self reply:mid payload:@{@"value": (v ?: @"")}];
+        }
+    } else if ([action isEqualToString:@"kvSet"]) {
+        NSString *key = args[@"key"];
+        id value = args[@"value"];
+        if (![key isKindOfClass:[NSString class]] || !key.length) {
+            [self replyError:mid message:@"缺少 key"];
+        } else {
+            NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+            if (value == nil || value == [NSNull null]) [ud removeObjectForKey:key];
+            else [ud setObject:value forKey:key];
+            [ud synchronize];
+            [self reply:mid payload:@{@"ok": @1}];
+        }
     }
 }
 

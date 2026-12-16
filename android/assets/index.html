@@ -36,6 +36,60 @@
     .search-box button.src-btn{font-size:11.5px;padding:0 7px 0 8px;height:26px;max-width:70px}
   }
 
+  /* ===== 我的歌单 ===== */
+  .chips{flex:1 1 auto}
+  .mylist-chip{flex:0 0 auto;margin-left:2px;gap:6px}
+  .mylist-chip i{font-style:normal;font-size:10.5px;line-height:1;padding:2px 5px;border-radius:8px;
+    background:var(--ink-4);color:var(--muted);min-width:16px;text-align:center}
+  .mylist-chip i:empty{display:none}
+  .mylist-chip.on{color:#1a1020;border-color:transparent;background:var(--grad)}
+  .mylist-chip.on i{background:rgba(0,0,0,.22);color:#1a1020}
+  .r-act .a-fav{color:var(--muted);background:transparent;border:1px solid var(--line)}
+  .r-act .a-fav.on{color:var(--coral);border-color:rgba(255,107,157,.45);background:rgba(255,107,157,.10)}
+
+  /* 歌单行：只要封面 / 名字 / 操作 */
+  .results .row.pl-row{grid-template-columns:44px minmax(0,1fr) 84px!important;cursor:pointer}
+  .row.pl-row .r-album,.row.pl-row .r-dur,.row.pl-row .r-source{display:none}
+  .row.pl-row .r-act{opacity:1;gap:6px}
+  .row.pl-row .r-act button{width:30px;height:30px;font-size:13px;background:var(--ink-3)}
+  .row.pl-add .r-act{display:none}
+
+  /* 底部弹层 */
+  .sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
+    opacity:0;transition:opacity .18s}
+  .sheet.show{opacity:1}
+  .sheet-mask{position:absolute;inset:0;background:rgba(8,6,12,.66)}
+  .sheet-panel{position:relative;width:100%;max-width:560px;max-height:78vh;display:flex;flex-direction:column;
+    background:var(--ink-2);border:1px solid var(--line-2);border-bottom:none;border-radius:18px 18px 0 0;
+    padding:16px 14px calc(16px + env(safe-area-inset-bottom));
+    box-shadow:0 -20px 60px rgba(0,0,0,.55);transform:translateY(14px);transition:transform .2s}
+  .sheet.show .sheet-panel{transform:none}
+  .sheet-title{font-size:14.5px;font-weight:700;padding:0 4px 12px;color:var(--text)}
+  .sheet-body{overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:7px;min-height:0}
+  .sheet-text{font-size:12.5px;line-height:1.6;color:var(--muted);padding:0 4px 4px}
+  .sheet-item{display:flex;align-items:center;gap:10px;width:100%;padding:12px 13px;border-radius:12px;
+    background:var(--ink-3);border:1px solid var(--line);font-size:13.5px;text-align:left;color:var(--text)}
+  .sheet-item:active{transform:scale(.99)}
+  .sheet-item .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sheet-item .ct{font-size:11px;color:var(--muted);flex:0 0 auto}
+  .sheet-item .ck{color:var(--mint);font-weight:700;flex:0 0 auto;font-size:13px}
+  .sheet-input{width:100%;height:44px;border-radius:12px;background:var(--ink-3);border:1px solid var(--line-2);
+    color:var(--text);padding:0 13px;font-size:14px;font-family:inherit;outline:none}
+  .sheet-input:focus{border-color:var(--coral)}
+  .sheet-actions{display:flex;gap:8px;margin-top:12px;flex:0 0 auto}
+  .sheet-btn{flex:1 1 0;height:44px;border-radius:12px;font-size:13.5px;font-weight:700;
+    background:var(--ink-3);border:1px solid var(--line-2);color:var(--text)}
+  .sheet-btn.primary{background:var(--grad);color:#1a1020;border:none}
+  .sheet-btn.danger{color:#FF6B6B;border-color:rgba(255,107,107,.35)}
+
+  @media (max-width:560px){
+    .results .row.pl-row{grid-template-columns:38px minmax(0,1fr) 80px!important;height:58px}
+    .mylist-chip{font-size:12px;padding:7px 10px}
+  }
+  @media (orientation:landscape){
+    .results .row.pl-row{grid-template-columns:44px minmax(0,1fr) 92px!important}
+  }
+
   @media (max-width:560px){
     .topbar{padding:14px 16px 8px;gap:0;flex-wrap:wrap;row-gap:8px}
     .search-box{flex:1 1 100%;max-width:none;margin-left:0;height:40px}
@@ -46,7 +100,7 @@
     .chartbar{padding:0 16px 10px;gap:8px}
     .chart-chip{font-size:12px;padding:7px 11px;flex:0 0 auto}
     .results-wrap{padding:0 6px 10px}
-    .results .row{grid-template-columns:38px minmax(0,1fr) 46px 54px 34px!important;gap:8px;padding:0 8px;height:56px}
+    .results .row{grid-template-columns:36px minmax(0,1fr) 42px 50px 64px!important;gap:8px;padding:0 8px;height:56px}
     .r-cover{width:38px;height:38px}
     .r-cover .ph{font-size:12px}
     .r-title .name{font-size:13.5px;line-height:1.25}
@@ -82,7 +136,7 @@
     .chartbar{flex:0 0 auto;padding:0 22px 8px;overflow:hidden}
     .chart-chip{font-size:12px;padding:6px 12px}
     .results-wrap{flex:1 1 auto;min-height:0;padding:0 12px 8px}
-    .results .row{grid-template-columns:44px minmax(0,1.6fr) minmax(0,1fr) 58px 62px 54px!important;
+    .results .row{grid-template-columns:44px minmax(0,1.6fr) minmax(0,1fr) 56px 60px 76px!important;
       height:52px;gap:12px}
     .r-cover{width:40px;height:40px}
     .r-title .name{font-size:14px}
@@ -103,7 +157,7 @@
     .brand-text h1{font-size:17px}
     .chartbar{padding:0 18px 6px}
     .chart-chip{font-size:11.5px;padding:5px 10px}
-    .results .row{height:46px;grid-template-columns:38px minmax(0,1.6fr) minmax(0,1fr) 52px 56px 46px!important}
+    .results .row{height:46px;grid-template-columns:38px minmax(0,1.6fr) minmax(0,1fr) 50px 54px 68px!important}
     .r-cover{width:34px;height:34px}
     .r-title .name{font-size:13px}
     .np-cover{width:40px;height:40px}
@@ -141,6 +195,10 @@
 <div class="chartbar">
   <span class="sourcebar-label">榜单</span>
   <div class="chips" id="chartChips"></div>
+  <button class="chip mylist-chip" id="myListChip" type="button" aria-label="我的歌单">
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M4 6h10M4 11h10M4 16h7" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><circle cx="17.5" cy="16.5" r="2.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M20 16.5V7l-2.5.8" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+    <span>我的歌单</span><i id="myListCount"></i>
+  </button>
 </div>
 
 <main class="results-wrap">
@@ -180,6 +238,16 @@
 
 <audio id="audio" preload="none"></audio>
 <div class="toast" id="toast"></div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-mask" id="sheetMask"></div>
+  <div class="sheet-panel" role="dialog" aria-modal="true">
+    <div class="sheet-title" id="sheetTitle">选择歌单</div>
+    <div class="sheet-body" id="sheetBody"></div>
+    <div class="sheet-actions" id="sheetActions"></div>
+  </div>
+</div>
+
 <script src="app.js"></script>
 </body>
 </html>
