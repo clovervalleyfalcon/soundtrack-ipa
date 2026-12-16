@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>声轨</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* 独立版：iPhone 竖屏适配（覆盖 style.css 里为桌面写的三列播放器） */
+  html,body{-webkit-tap-highlight-color:transparent}
+  .results .row{-webkit-user-select:none;user-select:none}
+  .r-act{opacity:1}
+  .sourcebar-label,.chartbar .sourcebar-label{flex:0 0 auto;white-space:nowrap}
+  .chips{overflow-x:auto;-webkit-overflow-scrolling:touch;flex-wrap:nowrap;scrollbar-width:none;min-width:0}
+  .chips::-webkit-scrollbar{display:none}
+
+  /* 顶部搜索框 */
+  .search-box{flex:1 1 auto;display:flex;align-items:center;gap:8px;min-width:0;max-width:520px;margin-left:auto;
+    height:38px;padding:0 5px 0 12px;border-radius:11px;background:var(--ink-3);border:1px solid var(--line)}
+  .search-box svg{flex:0 0 auto;color:var(--muted)}
+  .search-box input{flex:1 1 auto;min-width:0;height:36px;border:none;background:none;outline:none;
+    color:var(--text);font-size:13.5px;font-family:inherit}
+  .search-box input::placeholder{color:var(--muted-2)}
+  .search-box input::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+  .search-box button{flex:0 0 auto;height:28px;padding:0 13px;border-radius:8px;background:var(--grad);
+    color:#1a1020;font-size:12.5px;font-weight:700;border:none}
+  .search-box button:active{transform:scale(.96)}
+  .search-box button.src-btn{background:var(--ink-2);color:var(--text);font-weight:600;font-size:12px;
+    height:26px;padding:0 8px 0 9px;border:1px solid var(--line);display:flex;align-items:center;gap:4px;
+    max-width:76px;overflow:hidden;white-space:nowrap}
+  .search-box button.src-btn i{width:0;height:0;border-left:3.5px solid transparent;border-right:3.5px solid transparent;
+    border-top:4px solid var(--muted);flex:0 0 auto}
+  @media (max-width:560px){
+    .search-box button.src-btn{font-size:11.5px;padding:0 7px 0 8px;height:26px;max-width:70px}
+  }
+
+  @media (max-width:560px){
+    .topbar{padding:14px 16px 8px;gap:0;flex-wrap:wrap;row-gap:8px}
+    .search-box{flex:1 1 100%;max-width:none;margin-left:0;height:40px}
+    .brand-mark{height:26px;width:28px}
+    .brand-text h1{font-size:20px}
+    .brand-text p{font-size:10px}
+    .sourcebar{padding:0 16px 6px}
+    .chartbar{padding:0 16px 10px;gap:8px}
+    .chart-chip{font-size:12px;padding:7px 11px;flex:0 0 auto}
+    .results-wrap{padding:0 6px 10px}
+    .results .row{grid-template-columns:38px minmax(0,1fr) 46px 54px 34px!important;gap:8px;padding:0 8px;height:56px}
+    .r-cover{width:38px;height:38px}
+    .r-cover .ph{font-size:12px}
+    .r-title .name{font-size:13.5px;line-height:1.25}
+    .r-title .artist{font-size:11px}
+    .r-act button{width:28px;height:28px;border-radius:8px}
+    .r-src .tag{font-size:9px;padding:2px 5px;letter-spacing:0}
+    :root{--player-h:112px}
+    .player{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto auto;align-content:center;
+      gap:5px!important;padding:8px 14px calc(8px + env(safe-area-inset-bottom))!important}
+    .np-right{display:none!important}
+    .np-center{gap:5px}
+    .transport{justify-content:center}
+    .seek{display:flex!important;width:100%}
+    .seek-track{flex:1}
+    .np-cover{width:42px;height:42px;border-radius:9px}
+    .np-title{font-size:13px}
+    .np-artist{font-size:11px}
+    .transport{gap:6px}
+    .placeholder h2{font-size:16px}
+    .placeholder p{font-size:12px}
+    .toast{bottom:calc(var(--player-h) + 14px);font-size:12.5px}
+  }
+
+  /* ===== 车机横屏 / 宽扁屏 ===== */
+  @media (orientation:landscape){
+    body{display:flex!important;flex-direction:column;height:100vh}
+    .sourcebar{display:none!important}
+    .topbar{flex:0 0 auto;padding:10px 22px 6px;gap:0}
+    .search-box{max-width:400px;height:34px;margin-left:18px}
+    .brand-mark{height:24px;width:26px}
+    .brand-text h1{font-size:19px}
+    .brand-text p{font-size:10px}
+    .chartbar{flex:0 0 auto;padding:0 22px 8px;overflow:hidden}
+    .chart-chip{font-size:12px;padding:6px 12px}
+    .results-wrap{flex:1 1 auto;min-height:0;padding:0 12px 8px}
+    .results .row{grid-template-columns:44px minmax(0,1.6fr) minmax(0,1fr) 58px 62px 54px!important;
+      height:52px;gap:12px}
+    .r-cover{width:40px;height:40px}
+    .r-title .name{font-size:14px}
+    .r-title .artist{font-size:11.5px}
+    .r-act{opacity:1}
+    .player{flex:0 0 auto;height:var(--player-h);padding:0 22px;
+      grid-template-columns:minmax(180px,1fr) minmax(300px,1.5fr) minmax(0,0.5fr)!important;gap:18px}
+    .np-right{display:block!important}
+    .seek{display:flex!important}
+    .toast{bottom:calc(var(--player-h) + 12px)}
+  }
+  @media (orientation:landscape) and (max-height:600px){
+    :root{--player-h:74px}
+    .topbar{padding:8px 18px 2px}
+    .search-box{max-width:340px;height:30px;margin-left:14px}
+    .brand-text p{display:none}
+    .brand-mark{height:20px;width:22px}
+    .brand-text h1{font-size:17px}
+    .chartbar{padding:0 18px 6px}
+    .chart-chip{font-size:11.5px;padding:5px 10px}
+    .results .row{height:46px;grid-template-columns:38px minmax(0,1.6fr) minmax(0,1fr) 52px 56px 46px!important}
+    .r-cover{width:34px;height:34px}
+    .r-title .name{font-size:13px}
+    .np-cover{width:40px;height:40px}
+    .np-title{font-size:13px}
+    .placeholder-viz{display:none}
+    .placeholder h2{font-size:15px}
+    .placeholder p{font-size:11.5px}
+  }
+</style>
+</head>
+<body>
+<div class="grain"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark"><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="brand-text">
+      <h1>声轨</h1>
+      <p>Soundtrack · 独立版</p>
+    </div>
+  </div>
+  <div class="search-box">
+    <button id="srcBtn" class="src-btn" type="button" aria-label="切换音源">酷狗<i></i></button>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M10 4a6 6 0 014.47 10.03l4.25 4.25-1.41 1.41-4.25-4.25A6 6 0 0110 4zm0 2a4 4 0 100 8 4 4 0 000-8z" fill="currentColor"/></svg>
+    <input id="searchInput" type="search" placeholder="搜索歌名或歌手" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    <button id="searchBtn" type="button">搜索</button>
+  </div>
+</header>
+
+<div class="sourcebar">
+  <span class="sourcebar-label">状态</span>
+  <span class="sourcebar-hint" id="statusText">就绪</span>
+</div>
+
+<div class="chartbar">
+  <span class="sourcebar-label">榜单</span>
+  <div class="chips" id="chartChips"></div>
+</div>
+
+<main class="results-wrap">
+  <ul class="results" id="results"></ul>
+  <div class="placeholder" id="placeholder">
+    <div class="placeholder-viz"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <h2>选一个榜单开始</h2>
+    <p>抖音热歌 / 华语热歌 / DJ热歌 / 酷狗TOP500</p>
+  </div>
+</main>
+
+<footer class="player" id="player" data-empty="true">
+  <div class="np-meta">
+    <div class="np-cover" id="npCover"><div class="np-cover-fallback">♪</div></div>
+    <div class="np-text">
+      <div class="np-title" id="npTitle">未在播放</div>
+      <div class="np-artist" id="npArtist">选择一首歌开始</div>
+    </div>
+  </div>
+  <div class="np-center">
+    <div class="transport">
+      <button id="prevBtn" class="t-btn" aria-label="上一首"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M7 5v14M19 5L9 12l10 7z" fill="currentColor"/></svg></button>
+      <button id="playBtn" class="t-btn play" aria-label="播放/暂停">
+        <svg class="ic-play" viewBox="0 0 24 24" width="22" height="22"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <svg class="ic-pause" viewBox="0 0 24 24" width="22" height="22" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+      </button>
+      <button id="nextBtn" class="t-btn" aria-label="下一首"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M17 5v14M5 5l10 7L5 19z" fill="currentColor"/></svg></button>
+    </div>
+    <div class="seek">
+      <span class="time" id="curTime">0:00</span>
+      <div class="seek-track" id="seekTrack"><div class="seek-fill" id="seekFill"></div><div class="seek-knob" id="seekKnob"></div></div>
+      <span class="time" id="durTime">0:00</span>
+    </div>
+  </div>
+  <div class="np-right"></div>
+</footer>
+
+<audio id="audio" preload="none"></audio>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

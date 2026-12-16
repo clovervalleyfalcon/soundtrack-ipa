@@ -6,12 +6,17 @@ const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, (c) => ({ '&'
 
 const pending = {};
 let seq = 0;
+const IS_ANDROID = !!(window.AndroidBridge && window.AndroidBridge.postMessage);
 function bridge(action, args) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
     pending[id] = { resolve, reject };
     try {
-      window.webkit.messageHandlers.api.postMessage({ id, action, args: args || {} });
+      if (IS_ANDROID) {
+        window.AndroidBridge.postMessage(JSON.stringify({ id, action, args: args || {} }));
+      } else {
+        window.webkit.messageHandlers.api.postMessage({ id, action, args: args || {} });
+      }
     } catch (e) {
       delete pending[id];
       reject(new Error('桥接不可用'));
@@ -325,8 +330,8 @@ $('#playBtn').onclick = () => {
   if (!audio.src) return;
   if (audio.paused) audio.play(); else audio.pause();
 };
-audio.onplay = updatePlayIcon;
-audio.onpause = updatePlayIcon;
+audio.onplay = () => { updatePlayIcon(); if (IS_ANDROID) bridge('wake', { on: true }).catch(() => {}); };
+audio.onpause = () => { updatePlayIcon(); if (IS_ANDROID) bridge('wake', { on: false }).catch(() => {}); };
 audio.onended = () => { next(); };
 audio.onerror = () => {
   if (audio.src && audio.src.indexOf('https://') === 0 && audio.dataset.retried !== '1') {
