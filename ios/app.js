@@ -2,6 +2,7 @@
 const $ = (s) => document.querySelector(s);
 const audio = $('#audio');
 const ICON_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>';
 const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const pending = {};
@@ -190,6 +191,7 @@ function addRow(s) {
   li.dataset.albumId = s.albumId || '';
   li.dataset.source = s.source || 'kugou';
   li.dataset.srcId = s.srcId || s.hash || '';
+  li.dataset.duration = s.duration || '';
   li.innerHTML =
     '<div class="r-cover"><span class="ph idx">' + esc(s.index) + '</span><span class="eq"><i></i><i></i><i></i></span></div>' +
     '<div class="r-title"><div class="name">' + esc(s.title) + '</div><div class="artist">' + (esc(s.artist) || '—') + '</div></div>' +
@@ -203,7 +205,7 @@ function addRow(s) {
   const favBtn = li.querySelector('.a-fav');
   updateFavIcon(favBtn, favedCount(s) > 0);
   favBtn.onclick = (e) => { e.stopPropagation(); openFavSheet(s, li); };
-  li.querySelector('.a-play').onclick = (e) => { e.stopPropagation(); playRow(li); };
+  li.querySelector('.a-play').onclick = (e) => { e.stopPropagation(); toggleRow(li); };
   li.onclick = () => playRow(li);
   $('#results').appendChild(li);
 }
@@ -250,10 +252,23 @@ function startPlay(url, li) {
   audio.src = url;
   audio.dataset.retried = '0';
   msMeta(li.dataset.title, li.dataset.artist);
-  audio.play().catch(() => toast('点击播放键开始'));
+  audio.play().then(updatePlayIcon).catch(() => toast('点击播放键开始'));
   updatePlayIcon();
+  loadLyric(li);
   clearTimeout(startPlay._t);
   startPlay._t = setTimeout(preloadNext, 2500);
+}
+
+function toggleRow(li) {
+  if (!li) return;
+  const sameSong = (li === currentRow) && !!audio.src;
+  if (sameSong && !audio.paused) { audio.pause(); return; }
+  if (sameSong && audio.paused) {
+    audio.play().then(updatePlayIcon).catch(() => {});
+    setTimeout(updatePlayIcon, 60);
+    return;
+  }
+  playRow(li);
 }
 
 /* 预取下一首，车机方向盘切歌时不用等网络 */
@@ -326,9 +341,33 @@ function msBind() {
 
 function updatePlayIcon() {
   const playing = !audio.paused && !!audio.src;
-  $('#playBtn').querySelector('.ic-play').hidden = playing;
-  $('#playBtn').querySelector('.ic-pause').hidden = !playing;
+  const btn = $('#playBtn');
+  if (btn) {
+    btn.classList.toggle('is-playing', playing);
+    btn.setAttribute('aria-label', playing ? '暂停' : '播放');
+    const ip = btn.querySelector('.ic-play');
+    const iz = btn.querySelector('.ic-pause');
+    if (ip) ip.hidden = playing;
+    if (iz) iz.hidden = !playing;
+  }
+  $('#results').querySelectorAll('.row').forEach((r) => {
+    const on = playing && r === currentRow;
+    r.classList.toggle('is-on', on);
+    const ib = r.querySelector('.a-play');
+    if (ib) {
+      ib.innerHTML = on ? ICON_PAUSE : ICON_PLAY;
+      ib.title = on ? '暂停' : '播放';
+    }
+  });
+  const nb = $('#nowPlay');
+  if (nb) {
+    nb.classList.toggle('is-playing', playing);
+    nb.innerHTML = playing
+      ? '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M8 5h3.4v14H8zM12.6 5H16v14h-3.4z" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M9 5.5v13l10-6.5z" fill="currentColor"/></svg>';
+  }
   msState(playing ? 'playing' : 'paused');
+  syncLyric(false);
 }
 
 function fmt(t) {
@@ -342,6 +381,7 @@ $('#playBtn').onclick = () => {
   if (audio.paused) audio.play(); else audio.pause();
 };
 audio.onplay = () => { updatePlayIcon(); if (IS_ANDROID) bridge('wake', { on: true }).catch(() => {}); };
+audio.onplaying = () => updatePlayIcon();
 audio.onpause = () => { updatePlayIcon(); if (IS_ANDROID) bridge('wake', { on: false }).catch(() => {}); };
 audio.onended = () => { next(); };
 audio.onerror = () => {
@@ -357,6 +397,8 @@ audio.ontimeupdate = () => {
     $('#durTime').textContent = fmt(audio.duration);
     $('#seekFill').style.width = (audio.currentTime / audio.duration * 100) + '%';
   }
+  nowTick();
+  syncLyric(false);
   msPos(false);
 };
 $('#seekTrack').onclick = (e) => {
@@ -705,6 +747,175 @@ function deletePlaylist(pid) {
 
 $('#myListChip').onclick = () => renderPlaylists();
 $('#sheetMask').onclick = hideSheet;
+
+/* ================= 歌词页 ================= */
+let lyricLines = [];
+let lyricIndex = -1;
+let lyricKey = '';
+const LY_RE = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+
+function parseLrc(txt) {
+  const out = [];
+  if (!txt) return out;
+  txt.split(/\r?\n/).forEach((line) => {
+    LY_RE.lastIndex = 0;
+    const times = [];
+    let m;
+    while ((m = LY_RE.exec(line)) !== null) {
+      const mm = parseInt(m[1], 10);
+      const ss = parseInt(m[2], 10);
+      const frac = m[3] ? parseInt((m[3] + '000').slice(0, 3), 10) / 1000 : 0;
+      times.push(mm * 60 + ss + frac);
+    }
+    if (!times.length) return;
+    const text = line.replace(/\[[^\]]*\]/g, '').trim();
+    if (!text) return;
+    times.forEach((t) => out.push({ t: t, text: text }));
+  });
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+function setNowBg(url) {
+  const bg = $('#nowBg');
+  if (!bg) return;
+  if (url) bg.style.backgroundImage = 'url("' + String(url).replace(/"/g, '%22') + '")';
+  else bg.style.backgroundImage = 'none';
+}
+
+function renderLyricEmpty(msg) {
+  const box = $('#nowLyrics');
+  if (!box) return;
+  box.innerHTML = '<div class="ly-empty">' + esc(msg) + '</div>';
+  box.scrollTop = 0;
+  lyricLines = [];
+  lyricIndex = -1;
+}
+
+function renderLyric() {
+  const box = $('#nowLyrics');
+  if (!box) return;
+  let h = '<div class="ly-pad"></div>';
+  lyricLines.forEach((l, i) => {
+    h += '<div class="ly-line" data-i="' + i + '">' + esc(l.text) + '</div>';
+  });
+  h += '<div class="ly-pad"></div>';
+  box.innerHTML = h;
+  box.scrollTop = 0;
+}
+
+function syncLyric(forceScroll) {
+  const box = $('#nowLyrics');
+  const page = $('#nowPage');
+  if (!box || !page || page.hidden) return;
+  if (!lyricLines.length) return;
+  const t = audio.currentTime || 0;
+  let idx = -1;
+  for (let i = 0; i < lyricLines.length; i++) {
+    if (lyricLines[i].t <= t + 0.12) idx = i;
+    else break;
+  }
+  if (idx === lyricIndex && !forceScroll) return;
+  lyricIndex = idx;
+  const nodes = box.querySelectorAll('.ly-line');
+  for (let i = 0; i < nodes.length; i++) nodes[i].classList.toggle('on', i === idx);
+  const cur = nodes[idx];
+  if (!cur) return;
+  const top = cur.offsetTop - box.clientHeight / 2 + cur.offsetHeight / 2;
+  const target = Math.max(0, top);
+  try { box.scrollTo({ top: target, behavior: 'smooth' }); }
+  catch (e) { box.scrollTop = target; }
+}
+
+function nowTick() {
+  const page = $('#nowPage');
+  if (!page || page.hidden) return;
+  $('#nowCur').textContent = fmt(audio.currentTime || 0);
+  $('#nowDur').textContent = fmt(isFinite(audio.duration) ? audio.duration : 0);
+  const p = (isFinite(audio.duration) && audio.duration > 0) ? (audio.currentTime / audio.duration) : 0;
+  $('#nowFill').style.width = (p * 100) + '%';
+}
+
+async function loadLyric(li) {
+  if (!li) return;
+  const d = li.dataset || {};
+  const key = (d.source || '') + '|' + (d.srcId || '') + '|' + (d.hash || '') + '|' + (d.title || '');
+  const nm = $('#nowName'), sg = $('#nowSinger');
+  if (nm) nm.textContent = d.title || '';
+  if (sg) sg.textContent = d.artist || '';
+  if (key === lyricKey && lyricLines.length) return;
+  lyricKey = key;
+  renderLyricEmpty('歌词加载中…');
+  setNowBg('');
+  try {
+    const r = await bridge('lyric', {
+      source: d.source || 'kugou', srcId: d.srcId || '', hash: d.hash || '',
+      title: d.title || '', artist: d.artist || '', duration: d.duration || ''
+    });
+    if (key !== lyricKey) return;
+    if (r && r.pic) setNowBg(r.pic);
+    const lines = parseLrc(r ? r.lrc : '');
+    if (!lines.length) { renderLyricEmpty('这首歌暂时没有歌词'); return; }
+    lyricLines = lines;
+    lyricIndex = -1;
+    renderLyric();
+    syncLyric(true);
+  } catch (e) {
+    if (key !== lyricKey) return;
+    renderLyricEmpty('歌词获取失败，点右上角可重试');
+  }
+}
+
+function openNow() {
+  const page = $('#nowPage');
+  if (!page) return;
+  if (!audio.src) { toast('先点一首歌开始播放'); return; }
+  page.hidden = false;
+  requestAnimationFrame(() => page.classList.add('show'));
+  nowTick();
+  lyricIndex = -1;
+  setTimeout(() => syncLyric(true), 80);
+}
+
+function closeNow() {
+  const page = $('#nowPage');
+  if (!page) return;
+  page.classList.remove('show');
+  setTimeout(() => { page.hidden = true; }, 200);
+}
+
+(function bindNow() {
+  const meta = document.querySelector('.np-meta');
+  if (meta) meta.onclick = openNow;
+  const back = $('#nowBack');
+  if (back) back.onclick = closeNow;
+  const np = $('#nowPlay');
+  if (np) np.onclick = () => {
+    if (!audio.src) return;
+    if (audio.paused) { audio.play().then(updatePlayIcon).catch(() => {}); setTimeout(updatePlayIcon, 80); }
+    else audio.pause();
+  };
+  const nn = $('#nowNext');
+  if (nn) nn.onclick = () => next();
+  const nv = $('#nowPrev');
+  if (nv) nv.onclick = () => prev();
+  const tr = $('#nowTrack');
+  if (tr) tr.onclick = (e) => {
+    if (!isFinite(audio.duration) || audio.duration <= 0) return;
+    const r = tr.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
+    nowTick();
+    lyricIndex = -1;
+    syncLyric(true);
+  };
+  const rl = $('#nowReload');
+  if (rl) rl.onclick = () => {
+    lyricKey = '';
+    lyricLines = [];
+    if (currentRow) loadLyric(currentRow);
+    else toast('还没有播放的歌曲');
+  };
+})();
 
 msBind();
 loadPlaylists();

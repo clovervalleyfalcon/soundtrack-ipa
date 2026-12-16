@@ -61,6 +61,11 @@ static NSString *StripBrackets(NSString *s) {
 
 @interface Bridge : NSObject <WKScriptMessageHandler>
 @property (nonatomic, weak) WKWebView *web;
+- (NSInteger)durMs:(id)v;
+- (NSDictionary *)bestCandidate:(NSArray *)cands target:(NSInteger)ms;
+- (void)lyric:(NSDictionary *)args mid:(NSNumber *)mid;
+- (void)lyricFallback:(NSNumber *)mid source:(NSString *)source srcId:(NSString *)srcId hash:(NSString *)hash;
+- (void)lyricFinish:(NSNumber *)mid lrc:(NSString *)lrc hash:(NSString *)hash;
 @end
 
 @implementation Bridge
@@ -89,6 +94,8 @@ static NSString *StripBrackets(NSString *s) {
         [self pickSource:args[@"current"] mid:mid];
     } else if ([action isEqualToString:@"diag"]) {
         [self runDiag:mid];
+    } else if ([action isEqualToString:@"lyric"]) {
+        [self lyric:args mid:mid];
     } else if ([action isEqualToString:@"kvGet"]) {
         NSString *key = args[@"key"];
         if (![key isKindOfClass:[NSString class]] || !key.length) {
@@ -375,6 +382,130 @@ static NSString *StripBrackets(NSString *s) {
         } else {
             [weakSelf replyError:mid message:[NSString stringWithFormat:@"无可播音源(%@/%@)", firstError ?: @"-", errMsg ?: @"-"]];
         }
+    }];
+}
+
+- (NSInteger)durMs:(id)v {
+    if (![v isKindOfClass:[NSString class]]) return 0;
+    NSString *s = [(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (!s.length) return 0;
+    NSRange r = [s rangeOfString:@":"];
+    if (r.location == NSNotFound) return [s integerValue];
+    NSInteger m = [[s substringToIndex:r.location] integerValue];
+    NSString *sec = [s substringFromIndex:r.location + 1];
+    NSMutableString *digits = [NSMutableString string];
+    for (NSUInteger i = 0; i < sec.length; i++) {
+        unichar c = [sec characterAtIndex:i];
+        if (c >= '0' && c <= '9') [digits appendFormat:@"%C", c];
+        else break;
+    }
+    return (m * 60 + [digits integerValue]) * 1000;
+}
+
+- (NSDictionary *)bestCandidate:(NSArray *)cands target:(NSInteger)ms {
+    if (![cands isKindOfClass:[NSArray class]] || !cands.count) return nil;
+    NSDictionary *best = nil;
+    NSInteger bestDiff = 0;
+    for (id it in cands) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        NSInteger d = [it[@"duration"] integerValue];
+        NSInteger diff = (ms > 0 && d > 0) ? (d > ms ? d - ms : ms - d) : 0;
+        if (!best || diff < bestDiff) {
+            best = it;
+            bestDiff = diff;
+        }
+    }
+    return best;
+}
+
+- (void)lyric:(NSDictionary *)args mid:(NSNumber *)mid {
+    NSString *hash = [args[@"hash"] isKindOfClass:[NSString class]] ? args[@"hash"] : @"";
+    NSString *title = [args[@"title"] isKindOfClass:[NSString class]] ? args[@"title"] : @"";
+    NSString *artist = [args[@"artist"] isKindOfClass:[NSString class]] ? args[@"artist"] : @"";
+    NSString *source = [args[@"source"] isKindOfClass:[NSString class]] ? args[@"source"] : @"";
+    NSString *srcId = [args[@"srcId"] isKindOfClass:[NSString class]] ? args[@"srcId"] : @"";
+    NSInteger ms = [self durMs:args[@"duration"]];
+
+    NSString *durStr = ms > 0 ? [NSString stringWithFormat:@"%ld", (long)ms] : @"";
+    NSString *q = nil;
+    if (hash.length) {
+        q = [NSString stringWithFormat:@"https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=%@&hash=%@", durStr, hash];
+    } else if (title.length) {
+        NSString *kw = UrlEnc([NSString stringWithFormat:@"%@ %@", title, artist]);
+        q = [NSString stringWithFormat:@"https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=%@&duration=%@&hash=", kw, durStr];
+    }
+
+    __weak typeof(self) weakSelf = self;
+    if (!q) {
+        [self lyricFallback:mid source:source srcId:srcId hash:hash];
+        return;
+    }
+    [self getJSONAny:@[q] at:0 completion:^(id obj, NSString *errMsg) {
+        NSDictionary *best = nil;
+        if ([obj isKindOfClass:[NSDictionary class]]) {
+            best = [weakSelf bestCandidate:obj[@"candidates"] target:ms];
+        }
+        if (!best) {
+            [weakSelf lyricFallback:mid source:source srcId:srcId hash:hash];
+            return;
+        }
+        NSString *du = [NSString stringWithFormat:@"https://lyrics.kugou.com/download?ver=1&client=pc&id=%@&accesskey=%@&fmt=lrc&charset=utf8", best[@"id"], best[@"accesskey"]];
+        [weakSelf getJSONAny:@[du] at:0 completion:^(id o2, NSString *e2) {
+            NSString *lrc = @"";
+            if ([o2 isKindOfClass:[NSDictionary class]] && [o2[@"content"] isKindOfClass:[NSString class]]) {
+                NSData *d = [[NSData alloc] initWithBase64EncodedString:o2[@"content"] options:NSDataBase64DecodingIgnoreUnknownCharacters];
+                if (d.length) {
+                    NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+                    if (s) lrc = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                }
+            }
+            if (!lrc.length) {
+                [weakSelf lyricFallback:mid source:source srcId:srcId hash:hash];
+                return;
+            }
+            [weakSelf lyricFinish:mid lrc:lrc hash:hash];
+        }];
+    }];
+}
+
+- (void)lyricFallback:(NSNumber *)mid source:(NSString *)source srcId:(NSString *)srcId hash:(NSString *)hash {
+    __weak typeof(self) weakSelf = self;
+    if ([source isEqualToString:@"netease"] && srcId.length) {
+        NSString *u = [NSString stringWithFormat:@"https://music.163.com/api/song/lyric?id=%@&lv=1&kv=1&tv=-1", srcId];
+        [self getTextAny:@[u] at:0 headers:@{@"Referer": @"https://music.163.com/"} completion:^(NSString *txt, NSString *errMsg) {
+            NSString *got = @"";
+            NSData *d = [txt dataUsingEncoding:NSUTF8StringEncoding];
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            if ([obj isKindOfClass:[NSDictionary class]]) {
+                id l = obj[@"lrc"];
+                if ([l isKindOfClass:[NSDictionary class]] && [l[@"lyric"] isKindOfClass:[NSString class]]) {
+                    got = l[@"lyric"];
+                }
+            }
+            if (got.length) {
+                [weakSelf lyricFinish:mid lrc:got hash:hash];
+            } else {
+                [weakSelf lyricFinish:mid lrc:@"" hash:hash];
+            }
+        }];
+        return;
+    }
+    [self lyricFinish:mid lrc:@"" hash:hash];
+}
+
+- (void)lyricFinish:(NSNumber *)mid lrc:(NSString *)lrc hash:(NSString *)hash {
+    __weak typeof(self) weakSelf = self;
+    if (!hash.length) {
+        [self reply:mid payload:@{@"lrc": lrc ?: @"", @"pic": @""}];
+        return;
+    }
+    NSString *u = [NSString stringWithFormat:@"https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=%@", hash];
+    [self getJSONAny:@[u] at:0 completion:^(id obj, NSString *errMsg) {
+        NSString *pic = @"";
+        if ([obj isKindOfClass:[NSDictionary class]] && [obj[@"album_img"] isKindOfClass:[NSString class]]) {
+            pic = [obj[@"album_img"] stringByReplacingOccurrencesOfString:@"{size}" withString:@"400"];
+        }
+        [weakSelf reply:mid payload:@{@"lrc": lrc ?: @"", @"pic": pic ?: @""}];
     }];
 }
 

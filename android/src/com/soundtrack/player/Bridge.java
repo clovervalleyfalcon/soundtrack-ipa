@@ -73,8 +73,7 @@ public class Bridge {
         });
     }
 
-    private void handle(int id, String action, JSONObject args) {
-        try {
+    private void handle(int id, String action, JSONObject args) {        try {
             if ("charts".equals(action)) {
                 JSONArray a = new JSONArray();
                 a.put(chip("douyin", "抖音热歌"));
@@ -92,6 +91,8 @@ public class Bridge {
                 pickSource(id, args.optString("current", ""));
             } else if ("wake".equals(action)) {
                 setWake(args.optBoolean("on", false));
+            } else if ("lyric".equals(action)) {
+                lyric(id, args);
             } else if ("diag".equals(action)) {
                 JSONObject p = new JSONObject();
                 p.put("text", "系统 Android " + android.os.Build.VERSION.RELEASE + " / SDK " + android.os.Build.VERSION.SDK_INT);
@@ -120,6 +121,150 @@ public class Bridge {
             }
         } catch (Throwable t) {
             replyError(id, "处理失败");
+        }
+    }
+
+    // ================= 歌词 =================
+
+    private void lyric(int id, JSONObject args) {
+        String hash = args.optString("hash", "");
+        String title = args.optString("title", "");
+        String artist = args.optString("artist", "");
+        String source = args.optString("source", "");
+        String srcId = args.optString("srcId", "");
+        int ms = durMs(args.optString("duration", ""));
+
+        String lrc = "";
+        String pic = "";
+
+        String q = null;
+        if (hash.length() > 0) {
+            q = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration="
+                    + (ms > 0 ? String.valueOf(ms) : "") + "&hash=" + hash;
+        } else if (title.length() > 0) {
+            q = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword="
+                    + enc(title + " " + artist) + "&duration="
+                    + (ms > 0 ? String.valueOf(ms) : "") + "&hash=";
+        }
+        if (q != null) {
+            String body = httpGet(q, null, 15000);
+            JSONObject cand = pickCandidate(body, ms);
+            if (cand != null) {
+                String du = "https://lyrics.kugou.com/download?ver=1&client=pc&id=" + cand.optString("id", "")
+                        + "&accesskey=" + cand.optString("accesskey", "") + "&fmt=lrc&charset=utf8";
+                lrc = decodeLrc(httpGet(du, null, 15000));
+            }
+        }
+
+        if (lrc.length() == 0 && "netease".equals(source) && srcId.length() > 0) {
+            Map<String, String> h = new HashMap<String, String>();
+            h.put("Referer", "https://music.163.com/");
+            String nb = httpGet("https://music.163.com/api/song/lyric?id=" + enc(srcId) + "&lv=1&kv=1&tv=-1", h, 15000);
+            lrc = jsonLrc(nb);
+            pic = neteasePic(httpGet("https://music.163.com/api/song/detail?ids=[" + enc(srcId) + "]", h, 15000));
+        }
+
+        if (pic.length() == 0 && hash.length() > 0) {
+            pic = kugouPic(httpGet("https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=" + hash, null, 15000));
+        }
+
+        try {
+            JSONObject p = new JSONObject();
+            p.put("lrc", lrc);
+            p.put("pic", pic);
+            reply(id, p);
+        } catch (Throwable t) {
+            replyError(id, "歌词解析失败");
+        }
+    }
+
+    private static int durMs(String s) {
+        if (s == null) return 0;
+        s = s.trim();
+        if (s.length() == 0) return 0;
+        int i = s.indexOf(':');
+        try {
+            if (i > 0) {
+                int m = Integer.parseInt(s.substring(0, i).trim());
+                String sec = s.substring(i + 1).replaceAll("[^0-9].*$", "").trim();
+                return (m * 60 + Integer.parseInt(sec)) * 1000;
+            }
+            return Integer.parseInt(s);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static JSONObject pickCandidate(String body, int ms) {
+        if (body == null) return null;
+        try {
+            JSONArray a = new JSONObject(body).optJSONArray("candidates");
+            if (a == null || a.length() == 0) return null;
+            JSONObject best = null;
+            int bestDiff = Integer.MAX_VALUE;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject c = a.optJSONObject(i);
+                if (c == null) continue;
+                int d = c.optInt("duration", 0);
+                int diff = (ms > 0 && d > 0) ? Math.abs(d - ms) : 0;
+                if (best == null || diff < bestDiff) {
+                    best = c;
+                    bestDiff = diff;
+                }
+            }
+            return best;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String decodeLrc(String body) {
+        if (body == null) return "";
+        try {
+            String b64 = new JSONObject(body).optString("content", "");
+            if (b64.length() == 0) return "";
+            byte[] raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+            return new String(raw, "UTF-8").trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String jsonLrc(String body) {
+        if (body == null) return "";
+        try {
+            JSONObject l = new JSONObject(body).optJSONObject("lrc");
+            if (l == null) return "";
+            String s = l.optString("lyric", "");
+            return s == null ? "" : s.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String kugouPic(String body) {
+        if (body == null) return "";
+        try {
+            String tpl = new JSONObject(body).optString("album_img", "");
+            if (tpl.length() == 0) return "";
+            return tpl.replace("{size}", "400");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String neteasePic(String body) {
+        if (body == null) return "";
+        try {
+            JSONArray a = new JSONObject(body).optJSONArray("songs");
+            if (a == null || a.length() == 0) return "";
+            JSONObject s = a.optJSONObject(0);
+            if (s == null) return "";
+            JSONObject al = s.optJSONObject("album");
+            if (al == null) return "";
+            return al.optString("picUrl", "");
+        } catch (Throwable t) {
+            return "";
         }
     }
 

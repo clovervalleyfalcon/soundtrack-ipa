@@ -82,6 +82,55 @@
   .sheet-btn.primary{background:var(--grad);color:#1a1020;border:none}
   .sheet-btn.danger{color:#FF6B6B;border-color:rgba(255,107,107,.35)}
 
+  /* 播放 / 暂停 双态：播放中是渐变圆 + 双竖线，暂停是暗圆 + 三角 */
+  .t-btn.play .ic-play{display:block}
+  .t-btn.play .ic-pause{display:none}
+  .t-btn.play.is-playing{background:var(--ink-3);color:var(--text);box-shadow:none}
+  .t-btn.play.is-playing .ic-play{display:none!important}
+  .t-btn.play.is-playing .ic-pause{display:block!important}
+
+  /* ===== 歌词页 ===== */
+  .now{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;background:#0b0910;overflow:hidden;
+    opacity:0;transition:opacity .22s}
+  .now.show{opacity:1}
+  .now-bg{position:absolute;inset:-14%;background-color:#151221;background-size:cover;background-position:center;
+    filter:blur(36px) brightness(.44) saturate(1.15);transform:scale(1.06)}
+  .now-veil{position:absolute;inset:0;background:
+    radial-gradient(130% 55% at 50% 0%,rgba(0,0,0,.10),rgba(0,0,0,.66) 72%),
+    linear-gradient(180deg,rgba(0,0,0,.30),rgba(0,0,0,.74))}
+  .now-top{position:relative;flex:0 0 auto;display:flex;align-items:center;gap:10px;
+    padding:calc(12px + env(safe-area-inset-top)) 16px 4px}
+  .now-ic{width:34px;height:34px;flex:0 0 auto;border-radius:50%;display:grid;place-items:center;
+    color:#fff;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.13)}
+  .now-head{flex:1 1 auto;min-width:0;text-align:center}
+  .now-name{font-size:15px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .now-singer{font-size:11.5px;color:rgba(255,255,255,.58);margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .now-lyrics{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    padding:0 26px;scrollbar-width:none;
+    -webkit-mask-image:linear-gradient(180deg,transparent,#000 15%,#000 85%,transparent);
+    mask-image:linear-gradient(180deg,transparent,#000 15%,#000 85%,transparent)}
+  .now-lyrics::-webkit-scrollbar{display:none}
+  .ly-pad{height:36%}
+  .ly-line{padding:9px 0;font-size:15px;line-height:1.5;color:rgba(255,255,255,.40);text-align:center;
+    transition:color .18s,transform .18s;transform-origin:center}
+  .ly-line.on{color:#fff;font-weight:700;transform:scale(1.06);text-shadow:0 2px 16px rgba(0,0,0,.7)}
+  .ly-empty{text-align:center;color:rgba(255,255,255,.45);font-size:13px;line-height:1.8;padding-top:38%}
+  .now-bottom{position:relative;flex:0 0 auto;padding:8px 22px calc(18px + env(safe-area-inset-bottom))}
+  .now-seek{display:flex;align-items:center;gap:10px}
+  .now-time{font-size:11px;color:rgba(255,255,255,.60);font-variant-numeric:tabular-nums;min-width:36px;text-align:center}
+  .now-track{flex:1 1 auto;height:22px;display:flex;align-items:center;cursor:pointer;border-radius:3px;
+    background:linear-gradient(rgba(255,255,255,.22),rgba(255,255,255,.22)) center/100% 3px no-repeat}
+  .now-fill{position:relative;width:0;height:3px;border-radius:3px;background:rgba(255,255,255,.92)}
+  .now-knob{position:absolute;right:-5px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.5)}
+  .now-ctrl{display:flex;align-items:center;justify-content:center;gap:34px;margin-top:12px}
+  .now-btn{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:rgba(255,255,255,.88)}
+  .now-play{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;
+    background:#fff;color:#151221;box-shadow:0 6px 22px rgba(0,0,0,.45)}
+
+  .np-meta{cursor:pointer}
+
   @media (max-width:560px){
     .results .row.pl-row{grid-template-columns:38px minmax(0,1fr) 80px!important;height:58px}
     .mylist-chip{font-size:12px;padding:7px 10px}
@@ -245,6 +294,40 @@
     <div class="sheet-title" id="sheetTitle">选择歌单</div>
     <div class="sheet-body" id="sheetBody"></div>
     <div class="sheet-actions" id="sheetActions"></div>
+  </div>
+</div>
+
+<div class="now" id="nowPage" hidden>
+  <div class="now-bg" id="nowBg"></div>
+  <div class="now-veil"></div>
+  <div class="now-top">
+    <button class="now-ic" id="nowBack" aria-label="收起">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 9l7 7 7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="now-head">
+      <div class="now-name" id="nowName">未在播放</div>
+      <div class="now-singer" id="nowSinger"></div>
+    </div>
+    <button class="now-ic" id="nowReload" aria-label="重新加载歌词">
+      <svg viewBox="0 0 24 24" width="19" height="19"><path d="M20 11a8 8 0 10-2.3 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M20 4v7h-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <div class="now-lyrics" id="nowLyrics"><div class="ly-empty">放一首歌，这里会显示歌词</div></div>
+  <div class="now-bottom">
+    <div class="now-seek">
+      <span class="now-time" id="nowCur">0:00</span>
+      <div class="now-track" id="nowTrack"><div class="now-fill" id="nowFill"><i class="now-knob"></i></div></div>
+      <span class="now-time" id="nowDur">0:00</span>
+    </div>
+    <div class="now-ctrl">
+      <button class="now-btn" id="nowPrev" aria-label="上一首">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M7 5v14M19 5L9 12l10 7z" fill="currentColor"/></svg>
+      </button>
+      <button class="now-play" id="nowPlay" aria-label="播放/暂停"></button>
+      <button class="now-btn" id="nowNext" aria-label="下一首">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M17 5v14M5 5l10 7L5 19z" fill="currentColor"/></svg>
+      </button>
+    </div>
   </div>
 </div>
 
