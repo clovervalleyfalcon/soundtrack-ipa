@@ -29,11 +29,14 @@ JAR="$PLATFORM/android.jar"
 rm -rf build
 mkdir -p build/gen build/classes build/dex
 
-echo "== 1. link resources + assets =="
+echo "== 1. compile + link resources =="
+"$AAPT2" compile --dir android/res -o build/res.zip
+
 "$AAPT2" link -o build/app-unsigned.apk \
   -I "$JAR" \
   --manifest android/AndroidManifest.xml \
-  -S android/res \
+  -R build/res.zip \
+  --auto-add-overlay \
   -A android/assets \
   --java build/gen \
   --min-sdk-version 21 --target-sdk-version 33
