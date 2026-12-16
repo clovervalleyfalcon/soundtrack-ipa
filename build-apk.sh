@@ -61,7 +61,11 @@ echo "== 5. zipalign =="
 "$ZIPALIGN" -f -p 4 build/app-with-dex.apk build/app-aligned.apk
 
 echo "== 6. keystore =="
-if [ ! -f keystore.jks ]; then
+KS=keystore.jks
+if [ -f android/soundtrack.jks ]; then
+  KS=android/soundtrack.jks
+  echo "using pinned keystore android/soundtrack.jks"
+elif [ ! -f keystore.jks ]; then
   keytool -genkeypair -keystore keystore.jks \
     -storepass android -keypass android \
     -alias soundtrack -keyalg RSA -keysize 2048 -validity 10950 \
@@ -69,7 +73,7 @@ if [ ! -f keystore.jks ]; then
 fi
 
 echo "== 7. sign =="
-"$APKSIGNER" sign --ks keystore.jks --ks-pass pass:android --key-pass pass:android \
+"$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --v1-signing-enabled true --v2-signing-enabled true \
   --out SoundTrack-Android.apk build/app-aligned.apk
 
